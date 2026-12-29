@@ -4,23 +4,41 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Release signing is supplied by CI or a local environment. When no keystore is
+// Release signing is supplied by CI or a local environment. The release
+// workflow materialises the keystore from secrets and exports the
+// ANDROID_KEYSTORE_FILE / ANDROID_STORE_PASSWORD / ANDROID_KEY_ALIAS /
+// ANDROID_KEY_PASSWORD variables used by the previous Android project;
+// RELEASE_KEYSTORE / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS /
+// RELEASE_KEY_PASSWORD are accepted as local aliases. When no keystore is
 // configured the release variant falls back to the debug keystore so that
-// `assembleRelease` still produces an installable (clearly non-production) APK.
-val releaseKeystorePath: String? = System.getenv("RELEASE_KEYSTORE")?.takeIf { it.isNotBlank() }
+// `assembleRelease` still produces an installable (non-production) APK.
+val releaseKeystorePath: String? =
+    (System.getenv("ANDROID_KEYSTORE_FILE") ?: System.getenv("RELEASE_KEYSTORE"))?.takeIf { it.isNotBlank() }
+val releaseStorePassword: String? =
+    System.getenv("ANDROID_STORE_PASSWORD") ?: System.getenv("RELEASE_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String? =
+    System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("RELEASE_KEY_ALIAS")
+val releaseKeyPassword: String? =
+    System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("RELEASE_KEY_PASSWORD")
 val hasReleaseSigning = releaseKeystorePath != null
+
+// Version overrides for CI releases: -PversionName=1.2.3 -PversionCode=42.
+val appVersionName: String =
+    (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+val appVersionCode: Int =
+    (findProperty("versionCode") as String?)?.toIntOrNull()?.takeIf { it > 0 } ?: 1
 
 android {
     namespace = "com.sharedpool.dnstt"
     compileSdk = 35
-    ndkVersion = "26.1.10909125"
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.sharedpool.dnstt"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
@@ -44,9 +62,9 @@ android {
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)
-                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }

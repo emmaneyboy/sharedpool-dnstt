@@ -1,127 +1,218 @@
-name: Release
+name: Signed tag release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
-  GO_VERSION: "1.22.7"
-  NDK_VERSION: "26.1.10909125"
-  CMAKE_VERSION: "3.22.1"
-  GRADLE_VERSION: "8.9"
+  GO_VERSION: 'stable'
+  GOMOBILE_TARGETS: 'android/arm,android/arm64,android/386,android/amd64'
+  ANDROID_ABIS: 'arm64-v8a armeabi-v7a x86 x86_64'
+  ANDROID_API: '26'
+  HEV_VERSION: '2.21.0'
+  NDK_VERSION: '28.2.13676358'
+  GRADLE_VERSION: '8.10.2'
 
 jobs:
   release:
-    name: Signed release APK
+    name: Sign and publish release APK
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          # Gradle caching is owned by gradle/actions/setup-gradle below; using
+          # the setup-java cache too produces two overlapping, sometimes stale
+          # caches for the same ~/.gradle directory.
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache: false
+          cache-dependency-path: go-core/go.mod
 
-      - uses: actions/setup-java@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
         with:
-          distribution: temurin
-          java-version: "17"
+          # Recent SDK repositories no longer publish the legacy "tools"
+          # package. Keep the setup action away from it; the explicit
+          # sdkmanager step below installs the platform/build-tools/NDK/CMake.
+          packages: 'platform-tools'
+          accept-android-sdk-licenses: true
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;${NDK_VERSION}" \
-            "cmake;${CMAKE_VERSION}"
-          yes | sdkmanager --licenses >/dev/null || true
-
-      - name: Export Android environment
-        run: |
-          echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
 
-      - name: Build hev-socks5-tunnel native libraries
-        run: bash scripts/build-hev.sh
-
-      - name: Build Go core AAR (gomobile)
-        run: bash scripts/build-go-core.sh
-
-      - name: Run Go tests with race detector
-        working-directory: go-core
+      - name: Install Android SDK / NDK / CMake
         run: |
-          go mod tidy
-          go test -race -count=1 -timeout=10m ./...
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" \
+            "cmake;3.22.1" "ndk;${NDK_VERSION}" >/dev/null
+          NDK_DIR="${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}"
+          test -d "$NDK_DIR"
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "NDK at ${NDK_DIR}"
 
-      - name: Decode release keystore
-        id: signing
+      - name: Materialize signing keystore from secrets
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "${RELEASE_KEYSTORE_BASE64}" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-            echo "RELEASE_KEYSTORE=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_ENV"
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?ANDROID_KEYSTORE_BASE64 secret is missing}"
+          : "${ANDROID_STORE_PASSWORD:?ANDROID_STORE_PASSWORD secret is missing}"
+          : "${ANDROID_KEY_ALIAS:?ANDROID_KEY_ALIAS secret is missing}"
+          : "${ANDROID_KEY_PASSWORD:?ANDROID_KEY_PASSWORD secret is missing}"
+
+          KEYSTORE="$RUNNER_TEMP/release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          test -s "$KEYSTORE"
+
+          echo "ANDROID_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "ANDROID_STORE_PASSWORD=$ANDROID_STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "Keystore materialised at $KEYSTORE"
+
+      - name: Stage hev-socks5-tunnel native libraries
+        run: |
+          set -euo pipefail
+          bash scripts/build-hev.sh
+          for ABI in $ANDROID_ABIS; do
+            test -s "app/src/main/jniLibs/$ABI/libhev-socks5-tunnel.so"
+            file "app/src/main/jniLibs/$ABI/libhev-socks5-tunnel.so"
+          done
+
+      - name: Build gomobile AAR
+        env:
+          RUN_GO_TESTS: '1'
+        run: |
+          set -euo pipefail
+          bash scripts/build-go-core.sh
+
+      - name: Verify gomobile bindings
+        run: |
+          set -euo pipefail
+          AAR=app/libs/go-core.aar
+          rm -rf "$RUNNER_TEMP/aar-check" && mkdir -p "$RUNNER_TEMP/aar-check"
+          unzip -q "$AAR" classes.jar -d "$RUNNER_TEMP/aar-check"
+          unzip -l "$RUNNER_TEMP/aar-check/classes.jar" | grep -q 'com/sharedpool/dnstt/mobile/Core.class'
+          unzip -l "$RUNNER_TEMP/aar-check/classes.jar" | grep -q 'com/sharedpool/dnstt/mobile/Protector.class'
+          for ABI in $ANDROID_ABIS; do unzip -l "$AAR" | grep -q "jni/$ABI/libgojni.so"; done
+          echo "gomobile bindings verified for all ABIs."
+
+      - name: Generate Gradle wrapper
+        run: |
+          set -euo pipefail
+          # Generate the wrapper in an empty project. Running `gradle wrapper`
+          # in the repository root configures the root build and resolves the
+          # ':classpath' plugins from Google Maven / Maven Central, so a
+          # transient repository outage fails wrapper generation before any
+          # code is compiled. An isolated directory has no plugins or project
+          # dependencies, so this step uses only the locally installed Gradle
+          # distribution and never touches the network.
+          WRAPPER_DIR="$RUNNER_TEMP/wrapper-gen"
+          rm -rf "$WRAPPER_DIR"
+          mkdir -p "$WRAPPER_DIR"
+          printf 'rootProject.name = "wrapper-gen"\n' > "$WRAPPER_DIR/settings.gradle.kts"
+          (
+            cd "$WRAPPER_DIR"
+            gradle wrapper --gradle-version "$GRADLE_VERSION" --distribution-type bin --no-daemon
+          )
+
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p gradle/wrapper
+          cp "$WRAPPER_DIR/gradle/wrapper/gradle-wrapper.jar" gradle/wrapper/
+          cp "$WRAPPER_DIR/gradle/wrapper/gradle-wrapper.properties" gradle/wrapper/
+          cp "$WRAPPER_DIR/gradlew" "$WRAPPER_DIR/gradlew.bat" .
+          chmod +x gradlew
+
+          test -s gradle/wrapper/gradle-wrapper.jar
+          grep -q "gradle-${GRADLE_VERSION}-bin.zip" gradle/wrapper/gradle-wrapper.properties
+          echo "Gradle ${GRADLE_VERSION} wrapper generated without project configuration."
+
+      - name: Determine version
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
           else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No RELEASE_KEYSTORE_BASE64 secret configured; release APK will be signed with the debug keystore."
+            VERSION_NAME="0.0.0-dev.${GITHUB_RUN_NUMBER}"
           fi
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "Building version ${VERSION_NAME} (${GITHUB_RUN_NUMBER})"
 
-      - name: Build release APK
-        env:
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: gradle --no-daemon --stacktrace assembleRelease
+      - name: Build signed release APK
+        run: |
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$VERSION_CODE"
+
+      - name: Verify APK signatures
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n1)"
+          for APK in app/build/outputs/apk/release/*.apk; do
+            "$APKSIGNER" verify --print-certs "$APK"
+          done
 
       - name: Collect release artifacts
-        id: artifacts
         run: |
+          set -euo pipefail
           mkdir -p dist
-          shopt -s nullglob
-          apks=(app/build/outputs/apk/release/*.apk)
-          if [ ${#apks[@]} -eq 0 ]; then
-            echo "error: no release APK produced" >&2
-            exit 1
-          fi
-          for apk in "${apks[@]}"; do
-            cp "$apk" "dist/$(basename "$apk")"
+          for APK in app/build/outputs/apk/release/*.apk; do
+            cp "$APK" "dist/sharedpool-dnstt-${VERSION_NAME}.apk"
           done
           ls -lh dist
-          echo "dir=dist" >> "$GITHUB_OUTPUT"
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/release.jks"
+          rm -f keystore.properties
+          echo "Signing keystore removed."
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: sharedpool-dnstt-release-apk
-          path: dist/*.apk
+          name: sharedpool-dnstt-release
+          path: |
+            dist/*.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          files: dist/*.apk
+          name: SharedPool DNSTT Android ${{ github.ref_name }}
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/*.apk
           fail_on_unmatched_files: true
-          body: |
-            SharedPool DNSTT Android VPN client release.
-
-            - Signed APK built from the tagged commit.
-            - Native libraries: hev-socks5-tunnel 2.21.0 (ndk-build), badvpn-udpgw JNI bridge (CMake), Go core (gomobile).
-
-            Verify the signing certificate before installing production builds.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

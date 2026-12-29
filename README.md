@@ -47,10 +47,10 @@ docs/                               architecture, tunnel notes, build/signing, s
 
 ## Quick start (via GitHub Actions)
 
-1. Push the repository to GitHub. CI runs on pushes to `main`, pull requests and manual dispatch:
+1. Push the repository to GitHub. CI (`Build debug APK`) runs on pushes to any branch, pull requests and manual dispatch:
    - **go**: `go mod tidy`, `go mod download`, `go vet ./...`, `go test -race ./...`;
-   - **android**: installs SDK 35, NDK r26b, CMake 3.22.1; builds HEV, builds `go-core.aar` with gomobile, runs `gradle assembleDebug testDebugUnitTest`, uploads the debug APK and AAR artifacts.
-2. For a signed release, configure repository secrets (see [docs/build-and-signing.md](docs/build-and-signing.md)) and push a tag `v1.0.0`. The Release workflow builds, signs (or warns and falls back to debug signing if no keystore is set) and attaches the APK to a GitHub Release.
+   - **android**: installs SDK 35, build-tools 35.0.0, CMake 3.22.1 and NDK 28.2.13676358; builds HEV; builds `go-core.aar` with gomobile and verifies the generated bindings; generates the Gradle wrapper; runs `./gradlew assembleDebug testDebugUnitTest`; uploads the debug APK and AAR artifacts.
+2. For a signed release, configure the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (see [docs/build-and-signing.md](docs/build-and-signing.md)) and push a tag `v1.0.0`. The `Signed tag release` workflow builds, signs, verifies the APK signature with `apksigner`, removes the keystore from the runner, and attaches the APK to a GitHub Release.
 
 ## Using the app
 

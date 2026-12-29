@@ -21,7 +21,7 @@
   - 1280 is the IPv6 minimum; 1400 leaves headroom for IPv6 encapsulation while keeping per-packet overhead of TCP, SSH, smux and Noise low.
   - Smaller MTU reduces per-query DNS fragmentation but increases packet count; 1400 is a good compromise. Validated range in settings: 1280–1500.
 - **UDP payload sizes.** HEV's UDP-in-TCP frames carry a 16-bit payload length (up to 65535). badvpn udpgw frames carry a 16-bit PacketProto length; the Go codec caps single UDP payloads at 65000 bytes and rejects frames that cannot fit. HEV emits datagrams sized by lwIP/TUN MTU, well within these bounds.
-- **16 KiB page-size devices (Android 15+).** HEV 2.21.0 links with `-Wl,-z,max-page-size=16384` and `APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true`; the build script preserves both. The Go AAR and CMake bridge use NDK r26b defaults, which produce compatible ELF alignments.
+- **16 KiB page-size devices (Android 15+).** HEV 2.21.0 links with `-Wl,-z,max-page-size=16384` and `APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true`; the build script preserves both. The Go AAR and CMake bridge are built with NDK 28.2.13676358, which produces 16 KiB-compatible ELF alignments by default.
 - **IPv6.** When `ipv6LeakProtection` is on (default), the TUN gets `fc00::1/64` and a `::/0` route, and HEV is given `tunnel.ipv6: 'fc00::1'`. This captures IPv6 traffic instead of letting it bypass the VPN. If a user turns it off, the UI shows a warning that IPv6 is not routed into the tunnel.
 
 ## HEV mapdns and domain-mapped UDP replies

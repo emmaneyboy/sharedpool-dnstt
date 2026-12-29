@@ -76,15 +76,15 @@ func ParseAddr(hostport string, defaultPort uint16) (Addr, error) {
 		}
 		port = uint16(pv)
 	}
-	host = strings.Trim(host, "[]")
-	if ip, err := netip.ParseAddr(host); err == nil {
-		ip = ip.Unmap()
-		return AddrFromAddrPort(netip.AddrPortFrom(ip, port))
-	}
 	if port == 0 {
 		return Addr{}, fmt.Errorf("%w: missing port", ErrBadAddress)
 	}
-	return Addr{Atyp: AtypDomain, Host: strings.ToLower(host), Port: port}
+	host = strings.Trim(host, "[]")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		return AddrFromAddrPort(netip.AddrPortFrom(ip, port)), nil
+	}
+	return Addr{Atyp: AtypDomain, Host: strings.ToLower(host), Port: port}, nil
 }
 
 // AddrFromAddrPort builds an Addr from a netip.AddrPort.
