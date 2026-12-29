@@ -24,7 +24,7 @@ const (
 	// id is the smux session idle timeout used by dnstt-client.
 	smuxIdleTimeout = 2 * time.Minute
 	// transportWorkers bounds concurrent in-flight DNS queries per clone.
-	transportWorkers = 6
+	transportWorkers = 24
 )
 
 // dnsNameCapacity mirrors dnstt-client's encoding capacity calculation: the
@@ -88,7 +88,7 @@ func newRouterTransport(p *pool.Pool, zone string, logf func(level, format strin
 		logf:      logf,
 		ctx:       ctx,
 		cancel:    cancel,
-		jobs:      make(chan []byte, 128),
+		jobs:      make(chan []byte, 32),
 		responses: make(chan dnsResponse, 128),
 	}
 	t.lastID.Store("")
@@ -184,6 +184,28 @@ type tunnel struct {
 	smuxSess  *smux.Session
 	mtu       int
 	closeOnce sync.Once
+	// lastRx is when the SSH stream last delivered bytes (Unix nanoseconds).
+	lastRx atomic.Int64
+}
+
+// rxStampConn records inbound activity so that a busy tunnel is not mistaken
+// for a dead one.
+type rxStampConn struct {
+	net.Conn
+	last *atomic.Int64
+}
+
+func (c rxStampConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.last.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+// receivedWithin reports whether any SSH bytes arrived during the last d.
+func (t *tunnel) receivedWithin(d time.Duration) bool {
+	return time.Since(time.Unix(0, t.lastRx.Load())) < d
 }
 
 func dialTunnel(ctx context.Context, p *pool.Pool, cfg Config, logf func(level, format string, args ...interface{})) (*tunnel, error) {
@@ -320,7 +342,7 @@ func (t *tunnel) openSSH(ctx context.Context, cfg Config) (*ssh.Client, error) {
 	}
 	ch := make(chan hsResult, 1)
 	go func() {
-		c, chans, reqs, e := ssh.NewClientConn(stream, cfg.SSH.Addr, sshCfg)
+		c, chans, reqs, e := ssh.NewClientConn(rxStampConn{Conn: stream, last: &t.lastRx}, cfg.SSH.Addr, sshCfg)
 		ch <- hsResult{conn: c, chans: chans, reqs: reqs, err: e}
 	}()
 	select {

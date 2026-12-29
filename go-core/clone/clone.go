@@ -358,7 +358,10 @@ func (c *Clone) monitor(t *tunnel, client *ssh.Client) error {
 			}
 			return err
 		case <-ticker.C:
-			if err := sendKeepalive(c.ctx, client, keepAliveTimeout); err != nil {
+			// The keepalive reply shares one ordered stream with all payload, so
+			// during a download it can sit behind seconds of queued data. Only
+			// give up if the server has also gone silent.
+			if err := sendKeepalive(c.ctx, client, keepAliveTimeout); err != nil && !t.receivedWithin(keepAliveTimeout) {
 				return fmt.Errorf("keepalive: %w", err)
 			}
 		}
