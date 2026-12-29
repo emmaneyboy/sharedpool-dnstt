@@ -68,6 +68,9 @@ type Settings struct {
 	EWMAAlpha        float64  `json:"ewmaAlpha"`
 	Hysteresis       float64  `json:"hysteresis"`
 	InitialRTTMs     float64  `json:"initialRttMs"`
+	// TransportWorkers is the number of DNS queries each clone keeps in flight.
+	// It is read when a clone (re)connects.
+	TransportWorkers int `json:"transportWorkers"`
 }
 
 // DefaultSettings returns production-oriented defaults.
@@ -86,6 +89,7 @@ func DefaultSettings() Settings {
 		EWMAAlpha:        0.25,
 		Hysteresis:       0.15,
 		InitialRTTMs:     180,
+		TransportWorkers: 24,
 	}
 }
 
@@ -122,6 +126,9 @@ func (s Settings) Normalize() Settings {
 	}
 	if s.InitialRTTMs == 0 {
 		s.InitialRTTMs = d.InitialRTTMs
+	}
+	if s.TransportWorkers == 0 {
+		s.TransportWorkers = d.TransportWorkers
 	}
 	// BackoffJitter and Hysteresis legitimately allow zero, so they are not
 	// defaulted here.
@@ -168,6 +175,9 @@ func (s Settings) Validate() error {
 	}
 	if s.InitialRTTMs < 1 || s.InitialRTTMs > 10000 || math.IsNaN(s.InitialRTTMs) {
 		return fmt.Errorf("pool: initialRttMs must be in [1, 10000]")
+	}
+	if s.TransportWorkers < 1 || s.TransportWorkers > 64 {
+		return fmt.Errorf("pool: transportWorkers must be in [1, 64]")
 	}
 	return nil
 }

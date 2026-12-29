@@ -212,7 +212,7 @@ func ReadAddr(r io.Reader) (Addr, error) {
 	if _, err := io.ReadFull(r, atyp[:]); err != nil {
 		return Addr{}, eofToShort(err)
 	}
-	var rest []byte
+	var rest, read []byte
 	switch atyp[0] {
 	case AtypIPv4:
 		rest = make([]byte, 6)
@@ -226,11 +226,17 @@ func ReadAddr(r io.Reader) (Addr, error) {
 		if l[0] == 0 {
 			return Addr{}, ErrBadAddress
 		}
-		rest = make([]byte, int(l[0])+2)
+		// DecodeAddr expects the length byte, so keep it in front of the name.
+		rest = make([]byte, 1+int(l[0])+2)
+		rest[0] = l[0]
+		read = rest[1:]
 	default:
 		return Addr{}, fmt.Errorf("%w: unknown ATYP %d", ErrBadAddress, atyp[0])
 	}
-	if _, err := io.ReadFull(r, rest); err != nil {
+	if read == nil {
+		read = rest
+	}
+	if _, err := io.ReadFull(r, read); err != nil {
 		return Addr{}, eofToShort(err)
 	}
 	a, _, err := DecodeAddr(append(atyp[:], rest...))

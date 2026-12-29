@@ -68,6 +68,7 @@ data class PoolSettings(
     val ewmaAlpha: Double = 0.25,
     val hysteresis: Double = 0.15,
     val initialRttMs: Double = 180.0,
+    val transportWorkers: Int = 24,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("strategy", strategy)
@@ -83,6 +84,7 @@ data class PoolSettings(
         put("ewmaAlpha", ewmaAlpha)
         put("hysteresis", hysteresis)
         put("initialRttMs", initialRttMs)
+        put("transportWorkers", transportWorkers)
     }
 
     companion object {
@@ -105,6 +107,7 @@ data class PoolSettings(
                 ewmaAlpha = o.dbl("ewmaAlpha", d.ewmaAlpha),
                 hysteresis = o.dbl("hysteresis", d.hysteresis),
                 initialRttMs = o.dbl("initialRttMs", d.initialRttMs),
+                transportWorkers = o.int("transportWorkers", d.transportWorkers),
             )
         }
     }

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -292,6 +294,14 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
                     value = pool.initialRttMs,
                     onChange = { pool = pool.copy(initialRttMs = it) },
                     supporting = "1–10000; used before a resolver has samples",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                IntField(
+                    label = "Transport workers per clone",
+                    value = pool.transportWorkers,
+                    onChange = { pool = pool.copy(transportWorkers = it) },
+                    supporting = "1–64 DNS queries in flight. Lower it if resolvers time out. Reconnect to apply.",
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -691,6 +701,7 @@ private fun validatePoolSettings(p: PoolSettings): String? {
     if (!p.initialRttMs.isFinite() || p.initialRttMs < 1.0 || p.initialRttMs > 10000.0) {
         return "Initial RTT estimate must be in 1–10000 ms."
     }
+    if (p.transportWorkers !in 1..64) return "Transport workers must be in 1–64."
     return null
 }
 
@@ -765,13 +776,14 @@ private fun AppPickerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .padding(top = 20.dp)
+                    .systemBarsPadding()
+                    .imePadding()
             ) {
                 Row(
                     modifier = Modifier

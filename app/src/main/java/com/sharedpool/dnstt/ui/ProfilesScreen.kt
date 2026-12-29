@@ -1,5 +1,10 @@
 package com.sharedpool.dnstt.ui
 
+import com.sharedpool.dnstt.data.ProfileTransfer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -95,6 +100,44 @@ fun ProfilesScreen(
     var renameProfile by remember { mutableStateOf<Profile?>(null) }
     var deleteProfile by remember { mutableStateOf<Profile?>(null) }
     var mergeOpen by remember { mutableStateOf(false) }
+    var exportWarning by remember { mutableStateOf<Profile?>(null) }
+    // Saveable: the system file picker can recreate the activity.
+    var exportId by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val source = store.profileById(exportId)
+        if (uri == null || source == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: error("cannot open the file")
+                    out.use { it.write(ProfileTransfer.encode(source).toByteArray()) }
+                }
+            }
+            result.onSuccess { onMessage("Exported ${source.name}") }
+                .onFailure { onMessage("Export failed: ${it.messageOr()}") }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = context.contentResolver.openInputStream(uri) ?: error("cannot open the file")
+                    val text = input.use { ProfileTransfer.readLimited(it) }
+                    store.importProfile(ProfileTransfer.decode(text))
+                }
+            }
+            result.onSuccess { onMessage("Imported ${it.name}. Tap Use to activate it.") }
+                .onFailure { onMessage("Import failed: ${it.messageOr()}") }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -112,6 +155,7 @@ fun ProfilesScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("Import") }
                 TextButton(onClick = { mergeOpen = true }) { Text("Merge…") }
                 TextButton(onClick = { newProfileOpen = true }) { Text("New") }
             }
@@ -135,6 +179,7 @@ fun ProfilesScreen(
                             }
                         },
                         onRename = { renameProfile = profile },
+                        onExport = { exportWarning = profile },
                         onDuplicate = {
                             scope.launch {
                                 val copied = withContext(Dispatchers.IO) {
@@ -208,6 +253,18 @@ fun ProfilesScreen(
                         editorIsNew = false
                         editorDraft = clone
                     },
+                    onDuplicate = {
+                        val copy = clone.copy(
+                            id = ProfileIds.newCloneId(profile.clones.map { it.id }.toSet()),
+                            name = "${clone.displayName.take(60)} copy",
+                            source = "",
+                        )
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) { CoreActions.saveClone(store, copy) }
+                            result.onSuccess { onMessage("Duplicated as ${it.displayName}") }
+                                .onFailure { onMessage("Could not duplicate clone: ${it.messageOr()}") }
+                        }
+                    },
                     onDelete = { deletingClone = clone },
                 )
             }
@@ -251,6 +308,21 @@ fun ProfilesScreen(
                 }
             },
             onDismiss = { deletingClone = null },
+        )
+    }
+
+    exportWarning?.let { profile ->
+        ConfirmDialog(
+            title = "Export profile?",
+            text = "The file will contain SSH passwords and private keys in plain text. Only share it with people you trust.",
+            confirmLabel = "Export",
+            onConfirm = {
+                exportWarning = null
+                exportId = profile.id
+                val safeName = profile.name.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').ifBlank { "profile" }
+                exportLauncher.launch("$safeName.json")
+            },
+            onDismiss = { exportWarning = null },
         )
     }
 
@@ -325,6 +397,7 @@ private fun ProfileCard(
     isActive: Boolean,
     onUse: () -> Unit,
     onRename: () -> Unit,
+    onExport: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -360,6 +433,7 @@ private fun ProfileCard(
             ) {
                 if (!isActive) TextButton(onClick = onUse) { Text("Use") }
                 TextButton(onClick = onRename) { Text("Rename") }
+                TextButton(onClick = onExport) { Text("Export") }
                 TextButton(onClick = onDuplicate) { Text("Duplicate") }
                 TextButton(onClick = onDelete) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)
@@ -375,6 +449,7 @@ private fun CloneCard(
     status: CloneStatus?,
     live: Boolean,
     onEdit: () -> Unit,
+    onDuplicate: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val state = status?.state ?: "idle"
@@ -460,6 +535,7 @@ private fun CloneCard(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(onClick = onEdit) { Text("Edit") }
+                TextButton(onClick = onDuplicate) { Text("Duplicate") }
                 TextButton(onClick = onDelete) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)
                 }
@@ -619,7 +695,9 @@ private fun CloneEditorDialog(
 
     Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        // Without this the dialog gets no inset values on recent Android, and
+        // its bottom controls end up under the navigation bar.
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
@@ -840,7 +918,7 @@ private fun CloneEditorDialog(
                             fontWeight = FontWeight.Medium,
                         )
                     }
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(48.dp))
                 }
             }
         }

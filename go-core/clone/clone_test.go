@@ -313,6 +313,8 @@ func TestBridgeUDPHEVRoundTrip(t *testing.T) {
 	clientConn, bridgeConn := net.Pipe()
 	bridgeStream, serverStream := newPipePair()
 	done := make(chan struct{})
+	// Read before the bridge starts, or the bridge may already have bumped it.
+	seedConID := c.conidSeq.Load()
 	go func() {
 		defer close(done)
 		c.bridgeUDP(bridgeConn, bridgeStream, cfg)
@@ -356,7 +358,6 @@ func TestBridgeUDPHEVRoundTrip(t *testing.T) {
 		return socks5.Frame{Dest: rep.Dest, Payload: []byte(query + "|" + strings.Join([]string{pkt.Addr.String()}, "") + "|" + string(rep.Payload))}
 	}
 
-	seedConID := c.conidSeq.Load()
 	domainDest := socks5.Addr{Atyp: socks5.AtypDomain, Host: "v4.test", Port: 5353}
 	got1 := exchange(domainDest, "query-1", "answer-1")
 	if got1.Dest.Port != 5353 {

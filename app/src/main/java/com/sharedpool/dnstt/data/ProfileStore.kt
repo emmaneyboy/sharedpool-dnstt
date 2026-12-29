@@ -158,6 +158,16 @@ class ProfileStore private constructor(context: Context) {
         return save(profile)
     }
 
+    /** Adds an imported profile under a fresh id, never overwriting one. */
+    fun importProfile(imported: Profile): Profile = synchronized(lock) {
+        val names = _profiles.value.map { it.name }.toSet()
+        var name = imported.name.trim().ifBlank { "Imported profile" }.take(60)
+        if (name in names) {
+            name = generateSequence(2) { it + 1 }.map { "$name ($it)" }.first { it !in names }
+        }
+        save(imported.copy(id = ProfileIds.newProfileId(), name = name, createdAtMs = 0L))
+    }
+
     fun renameProfile(id: String, newName: String): Profile? {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return null
