@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer ring: shared resolver pool -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5" />
+    <!-- Three resolver nodes -->
+    <path
+        android:fillColor="#7FE3D4"
+        android:pathData="M54,32 A5,5 0 1,1 53.99,32 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,62 A5,5 0 1,1 36.99,62 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M71,62 A5,5 0 1,1 70.99,62 Z" />
+    <!-- Tunnel link lines -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,37 L54,54 M39,59 L50,55 M69,59 L58,55"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4" />
+</vector>

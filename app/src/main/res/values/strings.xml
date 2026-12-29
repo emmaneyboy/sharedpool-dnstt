@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SharedPool DNSTT</string>
+    <string name="channel_vpn_name">VPN connection</string>
+    <string name="channel_vpn_description">Ongoing tunnel status and throughput</string>
+    <string name="notification_preparing">Preparing tunnel…</string>
+    <string name="notification_stop">Disconnect</string>
+</resources>

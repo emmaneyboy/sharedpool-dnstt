@@ -1,0 +1,24 @@
+# Build outputs
+build/
+**/build/
+.gradle/
+.kotlin/
+
+# Local configuration
+local.properties
+*.iml
+.idea/
+.vscode/
+.DS_Store
+
+# Generated native / JNI artifacts (produced by scripts/ and CI)
+app/libs/*.aar
+app/src/main/jniLibs/
+app/.cxx/
+.cxx/
+
+# Signing material must never be committed
+*.jks
+*.keystore
+*.p12
+keystore.properties
