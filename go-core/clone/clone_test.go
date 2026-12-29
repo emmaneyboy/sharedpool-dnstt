@@ -396,11 +396,22 @@ func TestBridgeUDPHEVRoundTrip(t *testing.T) {
 		st := c.Status()
 		return st.TxBytes == uint64(wantTx) && st.RxBytes == uint64(wantRx)
 	})
-	if st := c.Status(); st.ActiveStreams != 0 {
-		// bridgeUDP is called directly in this test (outside serveConn), so the
-		// stream counter is managed by handleUDP; it must remain untouched.
-		t.Fatalf("unexpected active streams: %d", st.ActiveStreams)
+	// bridgeUDP owns the stream accounting for the UDP session it serves.
+	if st := c.Status(); st.ActiveStreams != 1 {
+		t.Fatalf("active streams during bridge session = %d, want 1", st.ActiveStreams)
 	}
+
+	// Ending the client side must tear the bridge down and release the stream.
+	_ = clientConn.Close()
+	_ = serverStream.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("bridgeUDP did not exit")
+	}
+	waitForCondition(t, 2*time.Second, "active stream released", func() bool {
+		return c.Status().ActiveStreams == 0
+	})
 }
 
 func TestUDPDestinationResolutionAndCache(t *testing.T) {

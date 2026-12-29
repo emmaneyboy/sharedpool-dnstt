@@ -74,8 +74,8 @@ type TUNHints struct {
 	MapDNSMask  string `json:"mapdnsNetmask"`
 }
 
-// Defaults is returned by DefaultsJSON to seed the Android settings UI.
-type Defaults struct {
+// DefaultValues is returned by Defaults to seed the Android settings UI.
+type DefaultValues struct {
 	Pool     pool.Settings   `json:"pool"`
 	Balancer balancer.Config `json:"balancer"`
 	TUN      TUNHints        `json:"tun"`
@@ -102,8 +102,8 @@ type Engine struct {
 func New() *Engine { return &Engine{logs: logbuf.New(2000)} }
 
 // Defaults returns the recommended default settings.
-func Defaults() Defaults {
-	return Defaults{
+func Defaults() DefaultValues {
+	return DefaultValues{
 		Pool:     pool.DefaultSettings(),
 		Balancer: balancer.DefaultConfig(),
 		TUN: TUNHints{
@@ -207,7 +207,7 @@ func (e *Engine) Start(cfg Config, protector pool.Protector) (Info, error) {
 	for _, cc := range cloneCfgs {
 		if _, err := mgr.Upsert(cc); err != nil {
 			mgr.StopAll()
-			_ = b.Close()
+			b.Close()
 			_ = p.Close()
 			return fail(err)
 		}
@@ -253,7 +253,7 @@ func (e *Engine) Stop() error {
 		mgr.StopAll()
 	}
 	if b != nil {
-		_ = b.Close()
+		b.Close()
 	}
 	if p != nil {
 		_ = p.Close()

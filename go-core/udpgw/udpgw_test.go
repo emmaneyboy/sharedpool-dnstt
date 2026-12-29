@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -106,12 +107,46 @@ func (p *pipeStream) Close() error {
 	return p.w.Close()
 }
 
+// tcpPipe returns a connected, OS-buffered duplex byte stream pair. Unlike
+// io.Pipe or net.Pipe it does not block writers until the peer reads, which
+// lets the test enqueue requests before consuming them.
+func tcpPipe(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("tcpPipe listen: %v", err)
+	}
+	defer ln.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			accepted <- nil
+			return
+		}
+		accepted <- c
+	}()
+	client, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("tcpPipe dial: %v", err)
+	}
+	server := <-accepted
+	if server == nil {
+		_ = client.Close()
+		t.Fatal("tcpPipe accept failed")
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = server.Close()
+	})
+	return client, server
+}
+
 // TestSessionMultiplexes checks conid allocation and that server responses are
 // routed back to the originating address.
 func TestSessionMultiplexes(t *testing.T) {
-	clientR, serverW := io.Pipe()
-	serverR, clientW := io.Pipe()
-	sess := NewSession(&pipeStream{r: clientR, w: clientW}, 7)
+	clientSide, serverSide := tcpPipe(t)
+	sess := NewSession(clientSide, 7)
 	defer sess.Close()
 
 	got := make(chan struct {
@@ -140,7 +175,7 @@ func TestSessionMultiplexes(t *testing.T) {
 	}
 
 	read := func() Packet {
-		p, err := ReadPacket(serverR)
+		p, err := ReadPacket(serverSide)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,14 +195,14 @@ func TestSessionMultiplexes(t *testing.T) {
 	}
 
 	// Server replies on the second connection ID; it must be delivered to a2.
-	if err := WritePacket(serverW, Packet{ConnID: 8, Addr: a2, Payload: []byte("reply")}); err != nil {
+	if err := WritePacket(serverSide, Packet{ConnID: 8, Addr: a2, Payload: []byte("reply")}); err != nil {
 		t.Fatal(err)
 	}
 	// Responses for unknown conids are dropped without affecting the session.
-	if err := WritePacket(serverW, Packet{ConnID: 999, Addr: a1, Payload: []byte("stale")}); err != nil {
+	if err := WritePacket(serverSide, Packet{ConnID: 999, Addr: a1, Payload: []byte("stale")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := WritePacket(serverW, Packet{ConnID: 7, Addr: a1, Payload: []byte("ok")}); err != nil {
+	if err := WritePacket(serverSide, Packet{ConnID: 7, Addr: a1, Payload: []byte("ok")}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []struct {
@@ -183,7 +218,7 @@ func TestSessionMultiplexes(t *testing.T) {
 			t.Fatal("timed out waiting for datagram")
 		}
 	}
-	_ = serverW.Close()
+	_ = serverSide.Close()
 	select {
 	case <-closed:
 	case <-time.After(2 * time.Second):
