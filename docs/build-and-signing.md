@@ -36,9 +36,9 @@ GRADLE_VERSION: '8.10.2'
 1. **Go job** (`go-core/`): `go mod tidy`, `go mod download`, `go vet ./...`, `go test -race -count=1 -timeout=10m ./...`.
    - `go-core/go.mod` intentionally has no committed `go.sum`; `go mod tidy` generates it in CI. Commit the generated `go.sum` after the first successful run for reproducibility/checksums.
 2. **HEV native libraries**: `bash scripts/build-hev.sh`
-   - clones `hev-socks5-tunnel` tag `2.21.0` (with submodules) into a temp build dir and checks out the pinned SHA;
-   - runs `ndk-build` for `hev-socks5-tunnel` with `APP_PLATFORM=android-${ANDROID_API}`, `APP_ABI=$ANDROID_ABIS`, `APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true`;
-   - copies `libhev-socks5-tunnel.so` into `app/src/main/jniLibs/<abi>/`; the workflow verifies each file with `test -s` and `file`.
+   - clones `hev-socks5-tunnel` tag `2.21.0` (with submodules) into a temp dir, checks out the pinned SHA, and copies the tree to `<temp>/hev-build/jni`;
+   - runs `<ndk>/ndk-build` from `<temp>/hev-build` with `NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./jni/Android.mk APP_PLATFORM=android-${ANDROID_API} APP_ABI="$ANDROID_ABIS" APP_CFLAGS="-O3 -DANDROID"` (the same invocation used successfully by the previous project);
+   - copies `libs/<abi>/libhev-socks5-tunnel.so` into `app/src/main/jniLibs/<abi>/`; HEV's `Android.mk` already links with `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384`; the workflow verifies each file with `test -s` and `file`.
 3. **Go AAR**: `bash scripts/build-go-core.sh`
    - `go mod tidy`; optional `go test ./...` when `RUN_GO_TESTS=1` (set in the release workflow);
    - `go get golang.org/x/mobile/bind@latest`, installs `gomobile` and `gobind` at `@latest` into `$GOBIN`, runs `gomobile init || true`;
