@@ -265,9 +265,11 @@ func TestLookupIPHonorsQueryConstruction(t *testing.T) {
 	truncatedAnswer := make([]byte, 12)
 	binary.BigEndian.PutUint16(truncatedAnswer[6:8], 1) // ANCOUNT=1
 	truncatedAnswer = append(truncatedAnswer, 0xc0, 0x0c) // truncated answer name
+	missingQuestion := make([]byte, 12)
+	binary.BigEndian.PutUint16(missingQuestion[4:6], 1) // QDCOUNT=1, no question bytes
 	for i, msg := range [][]byte{
 		{},
-		make([]byte, 12),
+		missingQuestion,
 		truncatedAnswer,
 	} {
 		if _, err := parseAddressAnswers(msg, 1); err == nil {

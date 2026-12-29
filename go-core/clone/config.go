@@ -109,6 +109,17 @@ func (c Config) Validate() error {
 	if len(domain) == 0 {
 		return fmt.Errorf("clone: tunnel domain is required")
 	}
+	// dnstt's ParseName only enforces DNS wire length limits; restrict the
+	// configured tunnel zone to ordinary hostname labels so typos and control
+	// characters are rejected before any query is built.
+	for _, label := range domain {
+		for _, b := range label {
+			if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' {
+				continue
+			}
+			return fmt.Errorf("clone: invalid tunnel domain %q: labels may only contain letters, digits, '-' and '_'", c.Domain)
+		}
+	}
 	if mtu := tunnelMTU(domain); mtu < minTunnelMTU {
 		return fmt.Errorf("clone: tunnel domain %q leaves only %d bytes of payload (minimum %d)", c.Domain, mtu, minTunnelMTU)
 	}

@@ -16,6 +16,7 @@ const (
 	dnsHeaderLen      = 12
 	rcodeNoError      = 0
 	rcodeServfail     = 2
+	rcodeNXDomain     = 3
 	rcodeRefused      = 5
 	udpReadBufferSize = 1 << 20
 )
@@ -338,9 +339,11 @@ func isFailureError(err error) (FailureKind, bool) {
 }
 
 // classifyDNSResponse turns a DNS response into an attempt error when its
-// RCODE is not NOERROR or it is truncated. All DNSTT responses are expected to
-// be NOERROR TXT answers; anything else is a resolver failure for our purpose.
-func classifyDNSResponse(resp []byte) error {
+// RCODE is not NOERROR or it is truncated. DNSTT responses are expected to be
+// NOERROR TXT answers; anything else is a resolver failure for tunnel traffic.
+// Lookups (allowNXDomain) additionally accept NXDOMAIN as a healthy
+// authoritative answer.
+func classifyDNSResponse(resp []byte, allowNXDomain bool) error {
 	if len(resp) < dnsHeaderLen {
 		return &failureError{kind: FailureProtocol, msg: "short DNS response"}
 	}
@@ -353,6 +356,11 @@ func classifyDNSResponse(resp []byte) error {
 	switch rcode := resp[3] & 0x0f; rcode {
 	case rcodeNoError:
 		return nil
+	case rcodeNXDomain:
+		if allowNXDomain {
+			return nil
+		}
+		return &failureError{kind: FailureProtocol, msg: "DNS RCODE 3"}
 	case rcodeServfail:
 		return &failureError{kind: FailureServfail, msg: "DNS SERVFAIL"}
 	case rcodeRefused:
@@ -362,7 +370,7 @@ func classifyDNSResponse(resp []byte) error {
 	}
 }
 
-func (p *Pool) exchangeOn(ctx context.Context, id string, query []byte, timeout time.Duration) ([]byte, time.Duration, error) {
+func (p *Pool) exchangeOn(ctx context.Context, id string, query []byte, timeout time.Duration, allowNXDomain bool) ([]byte, time.Duration, error) {
 	p.mu.Lock()
 	r := p.resolvers[id]
 	var addr *net.UDPAddr
@@ -381,7 +389,7 @@ func (p *Pool) exchangeOn(ctx context.Context, id string, query []byte, timeout 
 	if err != nil {
 		return nil, rtt, err
 	}
-	if err := classifyDNSResponse(resp); err != nil {
+	if err := classifyDNSResponse(resp, allowNXDomain); err != nil {
 		return nil, rtt, err
 	}
 	return resp, rtt, nil
@@ -435,7 +443,7 @@ func (p *Pool) Exchange(ctx context.Context, query []byte, opts ExchangeOptions)
 	for _, lease := range leases {
 		lease := lease
 		go func() {
-			resp, rtt, err := p.exchangeOn(attemptCtx, lease.ID, query, timeout)
+			resp, rtt, err := p.exchangeOn(attemptCtx, lease.ID, query, timeout, false)
 			results <- attemptResult{lease: lease, resp: resp, rtt: rtt, err: err}
 		}()
 	}

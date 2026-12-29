@@ -82,34 +82,30 @@ func EncodeBody(p Packet) ([]byte, error) {
 	if len(p.Payload) > MaxPayloadSize {
 		return nil, ErrTooLarge
 	}
-	alen := addrLen(ip)
-	if HeaderLen+alen+len(p.Payload) > MaxFramePayload {
-		return nil, ErrTooLarge
-	}
-	if ip.Is6() {
-		if ip.Is4In6() {
-			ip = ip.Unmap()
-		} else {
-			flags |= FlagIPv6
-		}
-	}
 	if !ip.Is4() && !ip.Is6() {
 		return nil, fmt.Errorf("%w: %v", ErrBadAddress, ip)
 	}
-	body := make([]byte, HeaderLen+addrLen(ip)+len(p.Payload))
+	alen := addrLen(ip)
+	// Body = flags (1) + conid (2) + address (4 or 16) + port (2) + payload.
+	if HeaderLen+alen+2+len(p.Payload) > MaxFramePayload {
+		return nil, ErrTooLarge
+	}
+	if ip.Is6() {
+		flags |= FlagIPv6
+	}
+	body := make([]byte, HeaderLen+alen+2+len(p.Payload))
 	body[0] = flags
 	binary.LittleEndian.PutUint16(body[1:3], p.ConnID)
-	var a [16]byte
 	if ip.Is4() {
 		v4 := ip.As4()
-		copy(body[3:7], v4[:])
+		copy(body[3:3+alen], v4[:])
 	} else {
-		a = ip.As16()
-		copy(body[3:19], a[:])
+		v6 := ip.As16()
+		copy(body[3:3+alen], v6[:])
 	}
-	off := HeaderLen + addrLen(ip)
-	binary.BigEndian.PutUint16(body[off-2:off], addr.Port())
-	copy(body[off:], p.Payload)
+	off := HeaderLen + alen
+	binary.BigEndian.PutUint16(body[off:off+2], addr.Port())
+	copy(body[off+2:], p.Payload)
 	return body, nil
 }
 

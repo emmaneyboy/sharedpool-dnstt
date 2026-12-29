@@ -169,7 +169,8 @@ func (p *Pool) lookupType(ctx context.Context, host string, qtype uint16) ([]net
 		return nil, err
 	}
 	timeout := time.Duration(p.Settings().QueryTimeoutMs) * time.Millisecond
-	resp, rtt, err := p.exchangeOn(ctx, lease.ID, query, timeout)
+	// NXDOMAIN is a valid authoritative lookup answer, not a resolver failure.
+	resp, rtt, err := p.exchangeOn(ctx, lease.ID, query, timeout, true)
 	if err != nil {
 		if kind, ok := isFailureError(err); ok {
 			p.Complete(lease, OutcomeFailure, 0, kind)
