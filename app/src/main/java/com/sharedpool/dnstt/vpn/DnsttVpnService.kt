@@ -256,7 +256,7 @@ class DnsttVpnService : VpnService(), Protector {
 
     private fun buildTun(profile: Profile): ParcelFileDescriptor? {
         val tun = profile.tun
-        val builder = VpnService.Builder()
+        val builder = Builder()
             .setSession("SharedPool DNSTT")
             .setMtu(tun.mtu)
             .addAddress(tun.ipv4Address, 30)

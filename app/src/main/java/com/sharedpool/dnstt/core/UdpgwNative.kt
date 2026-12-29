@@ -43,7 +43,7 @@ object UdpgwNative {
         ) ?: error("native encoder returned null for the IPv4 vector")
         val expected = byteArrayOf(
             0x0c, 0x00, 0x00, 0x34, 0x12,
-            0x01, 0x02, 0x03, 0x04, 0x01, 0xbb,
+            0x01, 0x02, 0x03, 0x04, 0x01, 0xbb.toByte(),
             'a'.code.toByte(), 'b'.code.toByte(), 'c'.code.toByte(),
         )
         if (!encoded.contentEquals(expected)) {
