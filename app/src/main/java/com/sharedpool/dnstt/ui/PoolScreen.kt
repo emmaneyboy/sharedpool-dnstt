@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -38,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sharedpool.dnstt.core.CoreActions
 import com.sharedpool.dnstt.core.EngineBridge
@@ -60,6 +63,7 @@ import com.sharedpool.dnstt.data.Profile
 import com.sharedpool.dnstt.data.ProfileIds
 import com.sharedpool.dnstt.data.ProfileMerge
 import com.sharedpool.dnstt.data.ProfileStore
+import com.sharedpool.dnstt.ui.theme.LocalSpColors
 import com.sharedpool.dnstt.vpn.RuntimeState
 import com.sharedpool.dnstt.vpn.VpnPhase
 import kotlinx.coroutines.Dispatchers
@@ -213,78 +217,73 @@ fun PoolScreen(store: ProfileStore, onMessage: (String) -> Unit) {
     val quarantined = snapshot.resolvers.count { it.state == "quarantined" }
     val probing = snapshot.resolvers.count { it.state == "probing" }
     val idle = snapshot.resolvers.count { it.state !in setOf("healthy", "degraded", "quarantined", "probing") }
+    val total = snapshot.resolvers.size
+    val active = healthy + degraded
+    val successes = snapshot.resolvers.sumOf { it.successes }
+    val failures = snapshot.resolvers.sumOf { it.failures + it.refused + it.servfail }
+    val timeouts = snapshot.resolvers.sumOf { it.timeouts }
+    val sc = LocalSpColors.current
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            SectionCard(title = "Shared resolver pool") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Pill(if (live) "Live" else "Offline preview", if (live) stateColor("connected") else stateColor("idle"))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${snapshot.resolvers.size} resolvers · ${strategyLabel(snapshot.settings.strategy)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
+            PageHeader(title = "Resolvers", subtitle = "Shared UDP pool for every clone") {
+                SpButton("Import", onClick = { importOpen = true }, enabled = !busy, small = true)
+                SpButton("Export", onClick = { exportPool() }, enabled = !busy, small = true)
+                SpButton(
+                    text = "Add",
+                    onClick = { editing = "" to ResolverConfig(weight = 1.0) },
+                    enabled = !busy,
+                    small = true,
+                    variant = SpButtonVariant.Primary,
+                    leadingIcon = Icons.Filled.Add,
+                )
+            }
+        }
+
+        item {
+            SpCard {
+                CardHeader(title = "Shared Resolver Pool") {
+                    SpChip(
+                        text = if (live) "Live" else "Offline preview",
+                        color = if (live) sc.green else sc.muted,
+                        showDot = live,
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Pill("$healthy healthy", stateColor("healthy"))
-                    Pill("$degraded degraded", stateColor("degraded"))
-                    Pill("$quarantined quarantined", stateColor("quarantined"))
-                    if (probing > 0) Pill("$probing probing", stateColor("probing"))
-                    if (idle > 0) Pill("$idle idle", stateColor("idle"))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    StatTile("Active", "$active/$total", Modifier.weight(1f))
+                    StatTile("Healthy", "$healthy", Modifier.weight(1f), sc.green)
+                    StatTile("Degraded", "$degraded", Modifier.weight(1f), sc.amber)
+                    StatTile("Backoff", "${quarantined + probing}", Modifier.weight(1f), sc.red)
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Duplication: ${if (snapshot.settings.duplication) "on" else "off"} · cap ${snapshot.settings.duplicationQps} qps / burst ${snapshot.settings.duplicationBurst} · query timeout ${snapshot.settings.queryTimeoutMs} ms · backoff ${snapshot.settings.backoffBaseMs}–${snapshot.settings.backoffMaxMs} ms (jitter ${snapshot.settings.backoffJitter})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Spacer(Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    StatTile("Queries", fmtCount(successes + failures + timeouts), Modifier.weight(1f))
+                    StatTile("Failures", fmtCount(failures), Modifier.weight(1f), sc.amber)
+                    StatTile("Timeouts", fmtCount(timeouts), Modifier.weight(1f), sc.red)
+                    StatTile("Idle", "$idle", Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                SpNote(
+                    "Strategy ${strategyLabel(snapshot.settings.strategy)} · duplication ${if (snapshot.settings.duplication) "on" else "off"} (${snapshot.settings.duplicationQps} qps / burst ${snapshot.settings.duplicationBurst}) · timeout ${snapshot.settings.queryTimeoutMs} ms · backoff ${snapshot.settings.backoffBaseMs}–${snapshot.settings.backoffMaxMs} ms · workers ${snapshot.settings.transportWorkers}"
                 )
                 if (!live) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
+                    SpNote(
                         text = "Offline mode: showing the resolvers configured in the active profile. Connect to see live state, EWMA/capacity, error counters and to quarantine or probe resolvers.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { editing = "" to ResolverConfig(weight = 1.0) },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Add") }
-                    OutlinedButton(
-                        onClick = { importOpen = true },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Import") }
-                    OutlinedButton(
-                        onClick = { exportPool() },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Export") }
                 }
             }
         }
 
         if (snapshot.resolvers.isEmpty()) {
             item {
-                SectionCard {
-                    EmptyState(
-                        "No resolvers yet. Add at least one recursive resolver (for example 1.1.1.1:53 or 9.9.9.9:53) to carry dnstt queries. Different resolvers can use different domain suffixes."
-                    )
-                }
+                SpNote(
+                    "No resolvers yet. Add at least one recursive resolver (for example 1.1.1.1:53 or 9.9.9.9:53) to carry dnstt queries. Different resolvers can use different domain suffixes."
+                )
             }
         }
 
@@ -447,6 +446,9 @@ private fun importOffline(store: ProfileStore, profile: Profile?, text: String, 
         Unit
     }
 
+private fun fmtCount(n: Long): String =
+    if (n >= 1000) String.format(Locale.US, "%.1fk", n / 1000.0) else n.toString()
+
 @Composable
 private fun ResolverCard(
     resolver: ResolverState,
@@ -457,85 +459,110 @@ private fun ResolverCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val sc = LocalSpColors.current
     val color = stateColor(resolver.state)
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(color)
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    MonoText(resolver.id.ifBlank { "(no id)" }, size = 12)
-                    Text(
-                        text = resolver.addr + if (resolver.domainSuffix.isNotBlank()) "  ·  .${resolver.domainSuffix}" else "",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Pill(stateLabel(resolver.state), color)
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                LabeledValue("EWMA RTT", formatRtt(resolver.ewmaRttMs))
-                LabeledValue("Last RTT", formatRtt(resolver.lastRttMs))
-                LabeledValue("Score", formatScore(resolver.score))
-                LabeledValue("Weight", String.format(Locale.US, "%.2f", resolver.weight))
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                LabeledValue(
-                    "Capacity",
-                    if (resolver.capacityQps > 0.0) String.format(Locale.US, "%.1f qps", resolver.capacityQps) else "—",
-                )
-                LabeledValue("In flight", resolver.inFlight.toString())
-                LabeledValue("Last used", formatTime(resolver.lastUsedMs))
-                LabeledValue("Cooldown", if (resolver.cooldownRemainingMs > 0) formatClock(resolver.cooldownRemainingMs) else "—")
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "ok ${resolver.successes} · fail ${resolver.failures} · timeout ${resolver.timeouts} · refused ${resolver.refused} · servfail ${resolver.servfail}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "streaks: timeout ${resolver.timeoutStreak} · failure ${resolver.failStreak}" +
-                    if (resolver.quarantineUntilMs > 0) " · quarantined until ${formatTime(resolver.quarantineUntilMs)}" else "",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (resolver.state == "quarantined" && resolver.cooldownRemainingMs > 0) {
+    SpCard(padding = 12) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(color, 7)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = "Excluded from dispatch · half-open probe in ${formatClock(resolver.cooldownRemainingMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = stateColor("degraded"),
+                    text = resolver.id.ifBlank { "(no id)" },
+                    color = sc.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MonoText(
+                    text = resolver.addr + if (resolver.domainSuffix.isNotBlank()) " · .${resolver.domainSuffix}" else "",
+                    size = 11,
                 )
             }
-            if (resolver.lastError.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = resolver.lastError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+            SpChip(
+                text = if (resolver.state == "quarantined" && resolver.cooldownRemainingMs > 0) {
+                    "↻ ${formatClock(resolver.cooldownRemainingMs)}"
+                } else {
+                    stateLabel(resolver.state)
+                },
+                color = color,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Score", color = sc.muted, fontSize = 11.5.sp)
+            val frac = when (resolver.state) {
+                "healthy" -> 0.85f
+                "degraded" -> 0.4f
+                "probing" -> 0.15f
+                else -> 0.05f
             }
+            SpBar(
+                fraction = frac,
+                color = when (resolver.state) {
+                    "degraded" -> sc.amber
+                    "quarantined", "probing" -> sc.red
+                    else -> sc.accentHi
+                },
+                modifier = Modifier.weight(1f),
+            )
+            Text(formatScore(resolver.score), color = sc.text, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MiniLabeledValue(
+                label = "Cap / In-flight",
+                value = "${String.format(Locale.US, "%.1f", resolver.capacityQps)} qps · ${resolver.inFlight}",
+                modifier = Modifier.weight(1.3f),
+            )
+            MiniLabeledValue(
+                label = "RTT EWMA / Last",
+                value = "${formatRtt(resolver.ewmaRttMs)} · ${formatRtt(resolver.lastRttMs)}",
+                modifier = Modifier.weight(1.3f),
+            )
+            MiniLabeledValue(
+                label = "Weight / Score",
+                value = "${String.format(Locale.US, "%.2f", resolver.weight)} · ${formatScore(resolver.score)}",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "ok ${resolver.successes} · fail ${resolver.failures} · timeout ${resolver.timeouts} · refused ${resolver.refused} · servfail ${resolver.servfail}",
+            color = sc.muted,
+            fontSize = 10.5.sp,
+        )
+        Text(
+            text = "streaks: timeout ${resolver.timeoutStreak} · failure ${resolver.failStreak}" +
+                (if (resolver.lastUsedMs > 0) " · last used ${formatTime(resolver.lastUsedMs)}" else ""),
+            color = sc.muted,
+            fontSize = 10.5.sp,
+        )
+        if (resolver.state == "quarantined" && resolver.cooldownRemainingMs > 0) {
+            Text(
+                text = "Excluded from dispatch · half-open probe in ${formatClock(resolver.cooldownRemainingMs)}",
+                color = sc.amber,
+                fontSize = 10.5.sp,
+            )
+        }
+        if (resolver.lastError.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (live) {
-                    TextButton(onClick = onQuarantine, enabled = !busy) { Text("Quarantine 1m") }
-                    TextButton(onClick = onReset, enabled = !busy) { Text("Reset") }
-                }
-                TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
-                TextButton(onClick = onDelete, enabled = !busy) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
+            Text(text = resolver.lastError, color = sc.red, fontSize = 11.5.sp)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (live) {
+                SpButton("Quarantine 1m", onClick = onQuarantine, enabled = !busy, small = true, variant = SpButtonVariant.Amber)
+                SpButton("Reset", onClick = onReset, enabled = !busy, small = true)
             }
+            SpButton("Edit", onClick = onEdit, enabled = !busy, small = true)
+            SpButton("Delete", onClick = onDelete, enabled = !busy, small = true, variant = SpButtonVariant.Danger)
         }
     }
 }

@@ -89,7 +89,7 @@ func DefaultSettings() Settings {
 		EWMAAlpha:        0.25,
 		Hysteresis:       0.15,
 		InitialRTTMs:     180,
-		TransportWorkers: 24,
+		TransportWorkers: 32,
 	}
 }
 

@@ -5,6 +5,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,16 +20,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -43,6 +50,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,12 +75,14 @@ import com.sharedpool.dnstt.data.ProfileIds
 import com.sharedpool.dnstt.data.ProfileMerge
 import com.sharedpool.dnstt.data.ProfileStore
 import com.sharedpool.dnstt.data.TunSettings
+import com.sharedpool.dnstt.ui.theme.LocalSpColors
 import com.sharedpool.dnstt.vpn.RuntimeState
 import com.sharedpool.dnstt.vpn.VpnPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfilesScreen(
     store: ProfileStore,
@@ -101,6 +111,10 @@ fun ProfilesScreen(
     var deleteProfile by remember { mutableStateOf<Profile?>(null) }
     var mergeOpen by remember { mutableStateOf(false) }
     var exportWarning by remember { mutableStateOf<Profile?>(null) }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var showPubkey by remember { mutableStateOf(false) }
+    var showPass by remember { mutableStateOf(false) }
+    val sc = LocalSpColors.current
     // Saveable: the system file picker can recreate the activity.
     var exportId by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
@@ -148,54 +162,146 @@ fun ProfilesScreen(
         // Profiles
         // ------------------------------------------------------------------
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Profiles",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
+            PageHeader(title = "Profiles", subtitle = "Reusable dnstt + SSH endpoints") {
+                SpButton("Import", onClick = { importLauncher.launch(arrayOf("*/*")) }, small = true)
+                SpButton(
+                    text = "New",
+                    onClick = { newProfileOpen = true },
+                    small = true,
+                    variant = SpButtonVariant.Primary,
+                    leadingIcon = Icons.Filled.Add,
                 )
-                TextButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("Import") }
-                TextButton(onClick = { mergeOpen = true }) { Text("Merge…") }
-                TextButton(onClick = { newProfileOpen = true }) { Text("New") }
             }
         }
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                profiles.forEach { profile ->
-                    ProfileCard(
-                        profile = profile,
-                        isActive = profile.id == activeId,
-                        onUse = {
-                            if (profile.id != activeId) {
-                                onSwitchProfile(profile.id)
-                                if (runtime.active) onMessage("Reconnecting with ${profile.name}…")
-                                else onMessage("Active profile: ${profile.name}")
+            Column {
+                Eyebrow("Active profile")
+                Spacer(Modifier.height(6.dp))
+                SpCard(padding = 12, onClick = { pickerOpen = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = activeProfile?.name ?: "No profile",
+                                    color = sc.text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (activeProfile != null) SpChip("active", sc.accentHi)
                             }
-                        },
-                        onRename = { renameProfile = profile },
-                        onExport = { exportWarning = profile },
-                        onDuplicate = {
-                            scope.launch {
-                                val copied = withContext(Dispatchers.IO) {
-                                    store.createProfile("${profile.name} copy".take(60), copyFrom = profile)
+                            Text(
+                                text = activeProfile?.let { p ->
+                                    val domain = p.clones.firstOrNull()?.domain?.takeIf { it.isNotBlank() } ?: "no domain"
+                                    "$domain · ${p.clones.size} clone(s) · ${p.resolvers.size} resolver(s)"
+                                } ?: "—",
+                                color = sc.muted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        Text("▾", color = sc.muted, fontSize = 16.sp)
+                    }
+                }
+            }
+        }
+
+        if (activeProfile == null) {
+            item { SpNote("No profiles available.") }
+        } else {
+            item {
+                val profile = activeProfile
+                SpCard {
+                    CardHeader(title = profile.name) {
+                        SpChip("active", sc.accentHi)
+                    }
+                    val first = profile.clones.firstOrNull()
+                    if (first == null) {
+                        SpNote("No clones yet. Add a clone with its dnstt domain, server public key and SSH endpoint. Credentials stay in app-private storage and are never logged.")
+                    } else {
+                        Eyebrow("DNSTT Endpoint")
+                        KvRow(
+                            label = "Domain",
+                            value = first.domain.ifBlank { "—" },
+                            mono = true,
+                            trailing = if (first.domain.isNotBlank()) {
+                                { CopyButton(first.domain) { onMessage("Copied: $it") } }
+                            } else null,
+                        )
+                        KvRow(
+                            label = "Public key",
+                            value = if (showPubkey) first.publicKey else "••••••••••••",
+                            mono = true,
+                            trailing = {
+                                LinkButton(if (showPubkey) "Hide" else "Show", onClick = { showPubkey = !showPubkey })
+                            },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Eyebrow("SSH")
+                        KvRow(label = "Host", value = first.ssh.addr.ifBlank { "—" }, mono = true)
+                        KvRow(label = "User", value = first.ssh.user.ifBlank { "—" }, mono = true)
+                        KvRow(
+                            label = "Password",
+                            value = if (showPass) first.ssh.password.ifBlank { "key auth" } else "••••••••••••",
+                            mono = true,
+                            trailing = {
+                                LinkButton(if (showPass) "Hide" else "Show", onClick = { showPass = !showPass })
+                            },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Eyebrow("UDP gateway")
+                        KvRow(label = "udpgw", value = "${first.udpgw.host}:${first.udpgw.port}", mono = true)
+                        if (profile.clones.size > 1) {
+                            Text(
+                                text = "Edit endpoints per clone below (${profile.clones.size} clones in this profile).",
+                                color = sc.muted,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SpButton("Rename", onClick = { renameProfile = profile }, small = true)
+                        SpButton(
+                            text = "Duplicate",
+                            onClick = {
+                                scope.launch {
+                                    val copied = withContext(Dispatchers.IO) {
+                                        store.createProfile("${profile.name} copy".take(60), copyFrom = profile)
+                                    }
+                                    onMessage("Duplicated as ${copied.name}")
                                 }
-                                onMessage("Duplicated as ${copied.name}")
-                            }
-                        },
-                        onDelete = {
-                            if (profile.id == activeId && runtime.active) {
-                                onMessage("Disconnect or switch to another profile before deleting the active connected profile.")
-                            } else {
-                                deleteProfile = profile
-                            }
-                        },
-                    )
+                            },
+                            small = true,
+                        )
+                        SpButton("Merge…", onClick = { mergeOpen = true }, small = true)
+                        SpButton("Export", onClick = { exportWarning = profile }, small = true)
+                        SpButton(
+                            text = "Delete",
+                            onClick = {
+                                if (profile.id == activeId && runtime.active) {
+                                    onMessage("Disconnect or switch to another profile before deleting the active connected profile.")
+                                } else {
+                                    deleteProfile = profile
+                                }
+                            },
+                            small = true,
+                            variant = SpButtonVariant.Danger,
+                        )
+                    }
                 }
             }
         }
@@ -278,6 +384,74 @@ fun ProfilesScreen(
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+
+    if (pickerOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { pickerOpen = false },
+            containerColor = sc.surface,
+            contentColor = sc.text,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = "Select Profile",
+                    color = sc.text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                profiles.forEach { p ->
+                    val isActive = p.id == activeId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isActive) sc.accentSoft else sc.surface)
+                            .clickable {
+                                pickerOpen = false
+                                if (p.id != activeId) {
+                                    onSwitchProfile(p.id)
+                                    if (runtime.active) onMessage("Reconnecting with ${p.name}…")
+                                    else onMessage("Active profile: ${p.name}")
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = p.name,
+                                    color = if (isActive) sc.accentHi else sc.text,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (isActive) SpChip("active", sc.accentHi)
+                            }
+                            Text(
+                                text = "${p.clones.firstOrNull()?.domain?.ifBlank { "no domain" } ?: "no clones"} · ${p.clones.size} clone(s) · ${p.resolvers.size} resolver(s)",
+                                color = sc.muted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isActive) StatusDot(sc.green, 7)
+                    }
+                }
+            }
+        }
     }
 
     editorDraft?.let { draft ->

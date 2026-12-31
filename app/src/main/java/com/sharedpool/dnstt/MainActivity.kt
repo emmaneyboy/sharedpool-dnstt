@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import com.sharedpool.dnstt.core.messageOr
 import com.sharedpool.dnstt.ui.AppRoot
-import com.sharedpool.dnstt.ui.theme.SharedPoolTheme
 import com.sharedpool.dnstt.vpn.VpnController
 
 /**
@@ -29,7 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            SharedPoolTheme {
+            run {
                 val context = this
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()

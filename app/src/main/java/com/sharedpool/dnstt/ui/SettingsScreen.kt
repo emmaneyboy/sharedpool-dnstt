@@ -53,6 +53,8 @@ import com.sharedpool.dnstt.core.messageOr
 import com.sharedpool.dnstt.core.strategyLabel
 import com.sharedpool.dnstt.data.ProfileStore
 import com.sharedpool.dnstt.data.TunSettings
+import com.sharedpool.dnstt.ui.theme.LocalSpColors
+import com.sharedpool.dnstt.ui.theme.LocalThemeToggle
 import com.sharedpool.dnstt.vpn.HevConfig
 import com.sharedpool.dnstt.vpn.RuntimeState
 import com.sharedpool.dnstt.vpn.VpnPhase
@@ -66,6 +68,7 @@ private data class AppEntry(val packageName: String, val label: String)
 @Composable
 fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
     val context = LocalContext.current
+    val sc = LocalSpColors.current
     val profiles by store.profiles.collectAsStateWithLifecycle()
     val activeId by store.activeProfileId.collectAsStateWithLifecycle()
     val runtime by RuntimeState.runtime.collectAsStateWithLifecycle()
@@ -84,6 +87,7 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
     var tun by remember(activeProfile.id) { mutableStateOf(activeProfile.tun) }
 
     var saving by remember { mutableStateOf(false) }
+    var category by remember { mutableStateOf("vpn") }
     var pickerOpen by remember { mutableStateOf(false) }
     var selfTestResult by remember { mutableStateOf<String?>(null) }
     var engineFacts by remember { mutableStateOf<String?>(null) }
@@ -137,10 +141,39 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
+            PageHeader(title = "Settings", subtitle = "VpnService, proxies & transport") {
+                SpButton(
+                    text = if (saving) "Saving…" else "Apply",
+                    onClick = { save() },
+                    enabled = !saving,
+                    small = true,
+                    variant = SpButtonVariant.Primary,
+                )
+            }
+        }
+        item {
+            FilterChipsRow(
+                options = listOf(
+                    "vpn" to "Connection & VPN",
+                    "pool" to "Pool & transport",
+                    "balancer" to "Balancer",
+                    "udp" to "UDP & diagnostics",
+                    "appearance" to "Appearance",
+                ),
+                selected = category,
+                onSelect = { category = it },
+            )
+        }
+        if (connected) {
+            item {
+                SpNote("Connected: pool policy applies live. Balancer, TUN, split-tunnel and IPv6 changes take effect after reconnect.")
+            }
+        }
+        if (category == "vpn") item {
             SectionCard(title = "Active profile") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -172,7 +205,7 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
         // ------------------------------------------------------------------
         // Resolver pool policy
         // ------------------------------------------------------------------
-        item {
+        if (category == "pool") item {
             SectionCard(title = "Resolver pool policy") {
                 Selector(
                     label = "Routing strategy",
@@ -319,7 +352,7 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
         // ------------------------------------------------------------------
         // Local SOCKS5 balancer
         // ------------------------------------------------------------------
-        item {
+        if (category == "balancer") item {
             SectionCard(title = "Local SOCKS5 balancer") {
                 Text(
                     text = "Aggregates all connected clones behind a loopback SOCKS5 listener for hev-socks5-tunnel. Changes apply on the next connection.",
@@ -398,7 +431,7 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
         // ------------------------------------------------------------------
         // TUN / HEV / leak protection / split tunnel
         // ------------------------------------------------------------------
-        item {
+        if (category == "vpn") item {
             SectionCard(title = "TUN, HEV & leak protection") {
                 IntField(
                     label = "TUN MTU",
@@ -514,7 +547,7 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
         // ------------------------------------------------------------------
         // UDPGW defaults
         // ------------------------------------------------------------------
-        item {
+        if (category == "udp") item {
             SectionCard(title = "UDP gateway defaults") {
                 Text(
                     text = "Offered as defaults when adding a clone. Existing clones keep their own udpgw endpoint (editable per clone in Profiles & Clones). Each clone reaches udpgw through its SSH direct-tcpip channel, so the host is from the SSH server's perspective.",
@@ -567,14 +600,25 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
             if (connected) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Connected: pool policy is pushed live immediately; balancer, TUN, split-tunnel and IPv6 changes need a reconnect (Dashboard → switch profile or disconnect/connect).",
+                    text = "Connected: pool policy is pushed live immediately; balancer, TUN, split-tunnel and IPv6 changes need a reconnect (Cockpit → switch profile or disconnect/connect).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        item {
+        if (category == "appearance") item {
+            SectionCard(title = "Appearance") {
+                val toggleTheme = LocalThemeToggle.current
+                ToggleRow(
+                    title = "Light theme",
+                    subtitle = "Switch between the dark teal cockpit and the light palette. The top-bar button does the same.",
+                    checked = !sc.isDark,
+                    onCheckedChange = { toggleTheme() },
+                )
+            }
+        }
+        if (category == "udp") item {
             SectionCard(title = "Diagnostics") {
                 KeyValueLine("Go core", EngineBridge.version())
                 KeyValueLine("Engine", engineFacts ?: "—")

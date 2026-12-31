@@ -2,7 +2,8 @@ package com.sharedpool.dnstt.ui
 
 import android.content.ClipData
 import android.content.Intent
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,10 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,12 +25,14 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -45,7 +45,7 @@ import com.sharedpool.dnstt.core.LogEntry
 import com.sharedpool.dnstt.core.formatTime
 import com.sharedpool.dnstt.core.messageOr
 import com.sharedpool.dnstt.data.ProfileStore
-import com.sharedpool.dnstt.vpn.RuntimeState
+import com.sharedpool.dnstt.ui.theme.LocalSpColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -56,7 +56,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val LEVELS = listOf(
+private val LEVEL_OPTIONS = listOf(
     "all" to "All",
     "debug" to "Debug",
     "info" to "Info",
@@ -66,31 +66,33 @@ private val LEVELS = listOf(
 
 @Composable
 fun LogsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
+    val sc = LocalSpColors.current
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val profiles by store.profiles.collectAsStateWithLifecycle()
     val activeId by store.activeProfileId.collectAsStateWithLifecycle()
-    val telemetry by RuntimeState.telemetry.collectAsStateWithLifecycle()
     val activeProfile = profiles.firstOrNull { it.id == activeId } ?: profiles.firstOrNull()
     val scope = rememberCoroutineScope()
 
     var level by remember { mutableStateOf("all") }
     var cloneFilter by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    var paused by remember { mutableStateOf(false) }
+    val pausedState = rememberUpdatedState(paused)
     var dropped by remember { mutableStateOf(0L) }
     var lastError by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     val entries = remember { mutableStateListOf<LogEntry>() }
 
-    // Poll the Go log ring incrementally while this screen is resumed. Cursors
-    // reset whenever the filters change; a ring reset (seq goes backwards) is
-    // detected and restarts from seq 0.
+    // Incremental poll of the Go log ring while resumed. Filters reset the
+    // cursor; a ring reset (seq goes backwards) restarts from seq 0.
     LaunchedEffect(level, cloneFilter) {
         entries.clear()
         dropped = 0L
         lastError = null
         var afterSeq = 0L
         while (isActive) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !pausedState.value) {
                 val result = withContext(Dispatchers.IO) {
                     EngineBridge.logs(level, cloneFilter, afterSeq, 500)
                 }
@@ -98,7 +100,6 @@ fun LogsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
                     lastError = null
                     dropped = page.dropped
                     if (page.entries.isEmpty() && page.newestSeq < afterSeq) {
-                        // Ring was reset (new engine start); re-read from the beginning.
                         entries.clear()
                         afterSeq = 0L
                     } else if (page.entries.isNotEmpty()) {
@@ -114,8 +115,6 @@ fun LogsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
         }
     }
 
-    // Clone filter options: configured clones plus any clone IDs seen in logs
-    // (for clones that were removed live while still producing log lines).
     val cloneOptions = buildList {
         add("" to "All clones")
         val known = LinkedHashSet<String>()
@@ -173,76 +172,88 @@ fun LogsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
         }
     }
 
+    val q = query.trim().lowercase()
+    val display = entries.asReversed().filter { e ->
+        q.isEmpty() ||
+            e.message.lowercase().contains(q) ||
+            e.source.lowercase().contains(q) ||
+            e.cloneId.lowercase().contains(q)
+    }
+    val warns = entries.count { it.level.equals("warn", ignoreCase = true) || it.level.equals("warning", ignoreCase = true) }
+    val errors = entries.count { it.level.equals("error", ignoreCase = true) }
+
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "Ring-buffer logs",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "${entries.size} loaded · ${dropped} evicted by ring" +
-                                (telemetry?.logs?.count?.let { " · ring holds $it" } ?: ""),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    OutlinedButton(onClick = { exportLogs() }, enabled = !exporting) {
-                        Text(if (exporting) "Exporting…" else "Export")
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    LEVELS.forEach { (value, label) ->
-                        FilterChip(
-                            selected = level == value,
-                            onClick = { level = value },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Selector(
-                    label = "Clone filter",
-                    selectedText = cloneOptions.firstOrNull { it.first == cloneFilter }?.second ?: "All clones",
-                    options = cloneOptions,
-                    onSelect = { cloneFilter = it },
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            PageHeader(
+                title = "Logs",
+                subtitle = "${entries.size} lines · $warns warn · $errors error · ${dropped} evicted",
+            ) {
+                SpButton(
+                    text = if (paused) "Resume" else "Pause",
+                    onClick = { paused = !paused },
+                    small = true,
                 )
-                Text(
-                    text = "Refreshes every second from the Go core. Credentials, private keys and tokens are never logged; log fields are sanitized in the core.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                SpButton(
+                    text = if (exporting) "Exporting…" else "Export",
+                    onClick = { exportLogs() },
+                    enabled = !exporting,
+                    small = true,
+                    variant = SpButtonVariant.Primary,
                 )
             }
+            Spacer(Modifier.height(8.dp))
+            FilterChipsRow(
+                options = LEVEL_OPTIONS,
+                selected = level,
+                onSelect = { level = it },
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SpTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "Search logs…",
+                    modifier = Modifier.weight(1f),
+                )
+                SpChip(
+                    text = cloneOptions.firstOrNull { it.first == cloneFilter }?.second ?: "All clones",
+                    color = if (cloneFilter.isBlank()) sc.muted else sc.accentHi,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            FilterChipsRow(
+                options = cloneOptions,
+                selected = cloneFilter,
+                onSelect = { cloneFilter = it },
+            )
             lastError?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Log poll failed: $it",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
+                    color = sc.red,
+                    fontSize = 11.5.sp,
                 )
             }
         }
 
-        val display = entries.asReversed()
         if (display.isEmpty()) {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                EmptyState("No log entries match the current filters yet. Connect or change a setting to generate events.")
+            Column(Modifier.padding(horizontal = 14.dp)) {
+                SpNote(
+                    if (entries.isEmpty()) "No log entries yet. Connect or change a setting to generate events."
+                    else "No matching logs."
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(display, key = { it.seq }) { entry ->
@@ -255,42 +266,63 @@ fun LogsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
 
 @Composable
 private fun LogRow(entry: LogEntry) {
-    val color = when (entry.level.lowercase()) {
-        "error" -> MaterialTheme.colorScheme.error
-        "warn", "warning" -> stateColor("degraded")
-        "info" -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val sc = LocalSpColors.current
+    val levelColor = when (entry.level.lowercase()) {
+        "error" -> sc.red
+        "warn", "warning" -> sc.amber
+        "info" -> sc.blue
+        else -> sc.faint
     }
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
+            .background(sc.surface, RoundedCornerShape(10.dp))
+            .border(1.dp, sc.border, RoundedCornerShape(10.dp))
+            .padding(horizontal = 9.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = formatTime(entry.timeMs),
-                style = MaterialTheme.typography.labelSmall,
+                color = sc.faint,
                 fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.5.sp,
             )
             Spacer(Modifier.width(6.dp))
-            Pill(entry.level.uppercase(Locale.US), color)
+            Text(
+                text = entry.level.uppercase(Locale.US),
+                color = levelColor,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = entry.source.ifBlank { "engine" },
+                color = sc.muted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (entry.cloneId.isNotBlank()) {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = entry.cloneId,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = sc.faint,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         Text(
-            text = "[${entry.source.ifBlank { "engine" }}] ${entry.message}",
-            style = MaterialTheme.typography.bodySmall,
+            text = entry.message,
+            color = sc.text,
             fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            modifier = Modifier.padding(top = 2.dp),
         )
     }
 }

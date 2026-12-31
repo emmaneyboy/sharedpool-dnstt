@@ -79,6 +79,7 @@ func newRouterTransport(p *pool.Pool, zone string, logf func(level, format strin
 		logf = func(string, string, ...interface{}) {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	workers := p.Settings().TransportWorkers
 	t := &routerTransport{
 		pool:      p,
 		zone:      zone,
@@ -86,12 +87,12 @@ func newRouterTransport(p *pool.Pool, zone string, logf func(level, format strin
 		logf:      logf,
 		ctx:       ctx,
 		cancel:    cancel,
-		responses: make(chan dnsResponse, 128),
+		responses: make(chan dnsResponse, max(256, workers*8)),
 	}
 	t.lastID.Store("")
-	workers := p.Settings().TransportWorkers
-	// A short queue avoids stale packets piling up and being retransmitted.
-	t.jobs = make(chan []byte, max(32, workers))
+	// Size the send queue generously so bursts from KCP are never dropped by a
+	// full queue; WriteTo applies backpressure instead of failing.
+	t.jobs = make(chan []byte, max(128, workers*4))
 	for i := 0; i < workers; i++ {
 		t.wg.Add(1)
 		go t.worker()
@@ -152,10 +153,6 @@ func (t *routerTransport) WriteTo(p []byte, _ net.Addr) (int, error) {
 		return 0, net.ErrClosed
 	case t.jobs <- buf:
 		return len(buf), nil
-	default:
-		// Queue is full: signal backpressure to DNSPacketConn instead of
-		// blocking its sendLoop indefinitely.
-		return 0, fmt.Errorf("clone: dns transport queue full")
 	}
 }
 
