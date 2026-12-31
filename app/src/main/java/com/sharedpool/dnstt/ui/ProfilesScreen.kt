@@ -232,7 +232,7 @@ fun ProfilesScreen(
                             value = first.domain.ifBlank { "—" },
                             mono = true,
                             trailing = if (first.domain.isNotBlank()) {
-                                { CopyButton(first.domain) { onMessage("Copied: $it") } }
+                                { CopyButton(first.domain, { onMessage("Copied: $it") }) }
                             } else null,
                         )
                         KvRow(
