@@ -11,9 +11,13 @@ import com.sharedpool.dnstt.data.TunSettings
  *  - Only the synthetic DNS address is handed to Android as a DNS server.
  *  - The default IPv4 route (and, by default, the default IPv6 route) are
  *    captured by the TUN, so no traffic can escape via the underlying network.
- *  - HEV's mapdns intercepts DNS to the virtual DNS server and maps answers
- *    into 100.64.0.0/10, which the SOCKS5 layer later resolves through the
- *    shared resolver pool before contacting badvpn udpgw (IP literals only).
+ *  - In the default "hev" DNS mode, HEV's mapdns intercepts DNS to the virtual
+ *    DNS server and maps answers into 100.64.0.0/10, which the SOCKS5 layer
+ *    later resolves through the shared resolver pool before contacting badvpn
+ *    udpgw (IP literals only).
+ *  - In "standard" DNS mode, HEV mapdns is not configured. Android is given
+ *    real DNS servers (default 8.8.8.8 and 8.8.4.4) and those DNS packets are
+ *    carried inside the same tunnel through SOCKS5 UDP-over-TCP to udpgw.
  *  - UDP is carried over TCP (SOCKS5 CMD 0x05) so it is never leaked as raw
  *    UDP outside the tunnel.
  */
@@ -32,12 +36,14 @@ object HevConfig {
         sb.append("  port: ").append(socksPort).append('\n')
         sb.append("  address: '127.0.0.1'\n")
         sb.append("  udp: 'tcp'\n")
-        sb.append("mapdns:\n")
-        sb.append("  address: ").append(q(tun.dnsAddress)).append('\n')
-        sb.append("  port: 53\n")
-        sb.append("  network: ").append(q(tun.mapdnsNetwork)).append('\n')
-        sb.append("  netmask: ").append(q(tun.mapdnsNetmask)).append('\n')
-        sb.append("  cache-size: 10000\n")
+        if (tun.usesHevMapdns) {
+            sb.append("mapdns:\n")
+            sb.append("  address: ").append(q(tun.dnsAddress)).append('\n')
+            sb.append("  port: 53\n")
+            sb.append("  network: ").append(q(tun.mapdnsNetwork)).append('\n')
+            sb.append("  netmask: ").append(q(tun.mapdnsNetmask)).append('\n')
+            sb.append("  cache-size: 10000\n")
+        }
         sb.append("misc:\n")
         sb.append("  task-stack-size: 86016\n")
         sb.append("  log-level: 'warn'\n")
@@ -60,15 +66,26 @@ object HevConfig {
             return "TUN MTU must be between 1280 and 1500 (recommended: 1400)."
         }
         if (!isIpv4(tun.ipv4Address)) return "TUN IPv4 address must be a numeric IPv4 address."
-        if (!isIpv4(tun.dnsAddress)) return "Virtual DNS address must be a numeric IPv4 address."
-        if (!sameSubnet30(tun.ipv4Address, tun.dnsAddress)) {
-            return "Virtual DNS must sit in the same /30 TUN subnet as the IPv4 address (for example 198.18.0.1 and 198.18.0.2)."
+        if (tun.dnsMode != TunSettings.DNS_MODE_HEV && tun.dnsMode != TunSettings.DNS_MODE_STANDARD) {
+            return "Unknown DNS mode."
+        }
+        if (tun.usesHevMapdns) {
+            if (!isIpv4(tun.dnsAddress)) return "Virtual DNS address must be a numeric IPv4 address."
+            if (!sameSubnet30(tun.ipv4Address, tun.dnsAddress)) {
+                return "Virtual DNS must sit in the same /30 TUN subnet as the IPv4 address (for example 198.18.0.1 and 198.18.0.2)."
+            }
+            if (!isIpv4(tun.mapdnsNetwork)) return "mapdns network must be a numeric IPv4 network base."
+            if (!isIpv4(tun.mapdnsNetmask)) return "mapdns netmask must be a numeric IPv4 netmask."
+        } else {
+            if (!isIpv4(tun.dnsServer1)) return "DNS server 1 must be a numeric IPv4 address (for example 8.8.8.8)."
+            if (tun.dnsServer2.isNotBlank() && !isIpv4(tun.dnsServer2)) {
+                return "DNS server 2 must be a numeric IPv4 address (for example 8.8.4.4), or leave it empty."
+            }
+            if (tun.dnsServers().isEmpty()) return "Add at least one standard DNS server."
         }
         if (tun.ipv6LeakProtection) {
             if (!isIpv6Loose(tun.ipv6Address)) return "TUN IPv6 address must be a numeric IPv6 address."
         }
-        if (!isIpv4(tun.mapdnsNetwork)) return "mapdns network must be a numeric IPv4 network base."
-        if (!isIpv4(tun.mapdnsNetmask)) return "mapdns netmask must be a numeric IPv4 netmask."
         if (tun.udpgwHost.isBlank() || tun.udpgwHost.any { it.isWhitespace() || it == '/' || it == '\\' }) {
             return "Default udpgw host is invalid."
         }

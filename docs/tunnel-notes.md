@@ -31,6 +31,12 @@
 - For **UDP**, HEV opens a CMD `0x05` UDP-in-TCP session and frames each datagram with a SOCKS5 destination address that can be `ATYP=domain` for a domain-mapped flow. badvpn udpgw only accepts **IP literals** (IPv4/IPv6 + port), so each clone resolves domain destinations through `pool.LookupIP` (via the shared resolver pool, EDNS0 A then AAAA fallback, NXDOMAIN counted as healthy) before calling `udpgw.Session.Send`. Results are cached 60 s, failures 10 s. Set `udpgw.disableDomainResolve` to reject domain destinations instead.
 - **Why numeric reply addresses are sufficient:** when udpgw returns a datagram, the clone writes an HEV UDP-in-TCP frame whose destination address is the numeric source address from the udpgw packet (`socks5.AddrFromAddrPort`). HEV's receive path (`hev_socks5_udp_fwd_b`) does not match the frame address against a cached domain for domain-mapped flows: it remembers the originating lwIP UDP socket (`self->addr`/`self->port`) and injects every inbound datagram of that UDP session into it. For plain IP flows the numeric address is exactly what lwIP expects. Therefore replying with the resolved numeric address works for both flow types, and no synthetic `100.64.x.x` address ever leaves the device.
 
+## DNS modes: HEV mapdns or standard DNS
+
+- **HEV mapdns (default).** Android is given only the virtual DNS address (`198.18.0.2`). HEV's mapdns answers inside lwIP and rewrites A/AAAA answers to synthetic `100.64.0.0/10` addresses. Clones resolve those names through the shared resolver pool before passing IP literals to udpgw.
+- **Standard DNS.** HEV's `mapdns` section is left out of the YAML config. Android is given real DNS servers (default `8.8.8.8` and `8.8.4.4`, both editable; server 2 can be empty). The DNS packets are captured by the TUN and carried through HEV → local SOCKS5 balancer → clone → SSH → udpgw (UDP-over-TCP, CMD `0x05`). No synthetic addresses are used, and DNS still never leaves the device as raw UDP. udpgw must be reachable for this mode to work.
+- The mode is per profile (`tun.dnsMode`: `hev` or `standard`) and is chosen in Settings → Connection & VPN → TUN, HEV & leak protection. It applies on the next connection.
+
 ## Strict DNS / IPv6 leak protection
 
 - Android's VPN builder is given only the virtual DNS address (`198.18.0.2` by default) and a default IPv4 route; apps cannot reach a real DNS server outside the TUN except through the captured default route. HEV mapdns intercepts port-53 traffic addressed to the virtual DNS server and answers locally within the tunnel.

@@ -364,7 +364,11 @@ fun CockpitScreen(
                         { CopyButton("127.0.0.1:${runtime.socksPort}", { onMessage("Copied: $it") }) }
                     } else null,
                 )
-                KvRow("Virtual DNS", runtime.dnsAddress.ifBlank { profile?.tun?.dnsAddress ?: "—" }, mono = true)
+                KvRow(
+                    "DNS",
+                    runtime.dnsAddress.ifBlank { profile?.tun?.dnsServers()?.joinToString(", ") ?: "—" },
+                    mono = true,
+                )
                 KvRow(
                     "Split tunnel",
                     TunSettings.splitModeLabel(runtime.splitMode.ifBlank { profile?.tun?.splitTunnelMode ?: TunSettings.SPLIT_OFF }),

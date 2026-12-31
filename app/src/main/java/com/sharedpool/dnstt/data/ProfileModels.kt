@@ -26,6 +26,9 @@ data class TunSettings(
     val ipv4Address: String = "198.18.0.1",
     val ipv6Address: String = "fc00::1",
     val dnsAddress: String = "198.18.0.2",
+    val dnsMode: String = DNS_MODE_HEV,
+    val dnsServer1: String = DEFAULT_DNS_1,
+    val dnsServer2: String = DEFAULT_DNS_2,
     val mapdnsNetwork: String = "100.64.0.0",
     val mapdnsNetmask: String = "255.192.0.0",
     val ipv6LeakProtection: Boolean = true,
@@ -34,11 +37,24 @@ data class TunSettings(
     val udpgwHost: String = "127.0.0.1",
     val udpgwPort: Int = 7300,
 ) {
+    /** True when HEV mapdns handles DNS instead of plain DNS servers. */
+    val usesHevMapdns: Boolean get() = dnsMode != DNS_MODE_STANDARD
+
+    /** DNS servers handed to Android's VpnService.Builder, in order. */
+    fun dnsServers(): List<String> = if (usesHevMapdns) {
+        listOf(dnsAddress.trim())
+    } else {
+        listOf(dnsServer1.trim(), dnsServer2.trim()).filter { it.isNotEmpty() }.distinct()
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("mtu", mtu)
         put("ipv4Address", ipv4Address)
         put("ipv6Address", ipv6Address)
         put("dnsAddress", dnsAddress)
+        put("dnsMode", dnsMode)
+        put("dnsServer1", dnsServer1)
+        put("dnsServer2", dnsServer2)
         put("mapdnsNetwork", mapdnsNetwork)
         put("mapdnsNetmask", mapdnsNetmask)
         put("ipv6LeakProtection", ipv6LeakProtection)
@@ -52,6 +68,11 @@ data class TunSettings(
         const val SPLIT_OFF = "off"
         const val SPLIT_ALLOW = "allow"
         const val SPLIT_DISALLOW = "disallow"
+
+        const val DNS_MODE_HEV = "hev"
+        const val DNS_MODE_STANDARD = "standard"
+        const val DEFAULT_DNS_1 = "8.8.8.8"
+        const val DEFAULT_DNS_2 = "8.8.4.4"
 
         fun splitModeLabel(mode: String): String = when (mode) {
             SPLIT_ALLOW -> "Only selected apps use the VPN"
@@ -67,6 +88,9 @@ data class TunSettings(
                 ipv4Address = o.str("ipv4Address", d.ipv4Address),
                 ipv6Address = o.str("ipv6Address", d.ipv6Address),
                 dnsAddress = o.str("dnsAddress", d.dnsAddress),
+                dnsMode = if (o.str("dnsMode", d.dnsMode) == DNS_MODE_STANDARD) DNS_MODE_STANDARD else DNS_MODE_HEV,
+                dnsServer1 = o.str("dnsServer1", d.dnsServer1),
+                dnsServer2 = o.str("dnsServer2", d.dnsServer2),
                 mapdnsNetwork = o.str("mapdnsNetwork", d.mapdnsNetwork),
                 mapdnsNetmask = o.str("mapdnsNetmask", d.mapdnsNetmask),
                 ipv6LeakProtection = o.bool("ipv6LeakProtection", d.ipv6LeakProtection),

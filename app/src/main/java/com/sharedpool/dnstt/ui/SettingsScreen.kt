@@ -449,37 +449,72 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = tun.dnsAddress,
-                    onValueChange = { tun = tun.copy(dnsAddress = it) },
-                    label = { Text("Virtual DNS address (mapdns listener)") },
-                    supportingText = { Text("Must be gateway + 1 inside the same /30, e.g. 198.18.0.1 → 198.18.0.2. Android is only told this DNS server; DNS never leaks.") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                Selector(
+                    label = "DNS mode",
+                    selectedText = if (tun.usesHevMapdns) "HEV mapdns (virtual DNS)" else "Standard DNS (8.8.8.8, 8.8.4.4)",
+                    options = listOf(
+                        TunSettings.DNS_MODE_HEV to "HEV mapdns (virtual DNS)",
+                        TunSettings.DNS_MODE_STANDARD to "Standard DNS (8.8.8.8, 8.8.4.4)",
+                    ),
+                    onSelect = { tun = tun.copy(dnsMode = it) },
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (tun.usesHevMapdns) {
                     OutlinedTextField(
-                        value = tun.mapdnsNetwork,
-                        onValueChange = { tun = tun.copy(mapdnsNetwork = it) },
-                        label = { Text("mapdns network") },
+                        value = tun.dnsAddress,
+                        onValueChange = { tun = tun.copy(dnsAddress = it) },
+                        label = { Text("Virtual DNS address (mapdns listener)") },
+                        supportingText = { Text("Must be gateway + 1 inside the same /30, e.g. 198.18.0.1 → 198.18.0.2. Android is only told this DNS server; DNS never leaks.") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
-                        value = tun.mapdnsNetmask,
-                        onValueChange = { tun = tun.copy(mapdnsNetmask = it) },
-                        label = { Text("mapdns netmask") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = tun.mapdnsNetwork,
+                            onValueChange = { tun = tun.copy(mapdnsNetwork = it) },
+                            label = { Text("mapdns network") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = tun.mapdnsNetmask,
+                            onValueChange = { tun = tun.copy(mapdnsNetmask = it) },
+                            label = { Text("mapdns netmask") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "HEV mapdns intercepts DNS to the virtual DNS address and replaces answers with synthetic IPs from the mapdns network (default 100.64.0.0/10). Clones resolve those names through the shared resolver pool before handing IP literals to badvpn udpgw.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = tun.dnsServer1,
+                            onValueChange = { tun = tun.copy(dnsServer1 = it) },
+                            label = { Text("DNS server 1") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = tun.dnsServer2,
+                            onValueChange = { tun = tun.copy(dnsServer2 = it) },
+                            label = { Text("DNS server 2") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "HEV mapdns is off. Android uses these DNS servers directly (default 8.8.8.8 and 8.8.4.4). DNS packets still travel inside the tunnel through SOCKS5 UDP-over-TCP to badvpn udpgw, so they never leak. Server 2 can be empty.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "HEV mapdns intercepts DNS to the virtual DNS address and replaces answers with synthetic IPs from the mapdns network (default 100.64.0.0/10). Clones resolve those names through the shared resolver pool before handing IP literals to badvpn udpgw.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 Spacer(Modifier.height(10.dp))
                 ToggleRow(
                     title = "IPv6 leak protection",

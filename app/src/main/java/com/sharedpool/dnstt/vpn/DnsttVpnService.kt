@@ -241,7 +241,7 @@ class DnsttVpnService : VpnService(), Protector {
                 mtu = profile.tun.mtu,
                 ipv4Address = profile.tun.ipv4Address,
                 ipv6Address = if (profile.tun.ipv6LeakProtection) profile.tun.ipv6Address else "",
-                dnsAddress = profile.tun.dnsAddress,
+                dnsAddress = profile.tun.dnsServers().joinToString(", "),
                 splitMode = profile.tun.splitTunnelMode,
             )
         )
@@ -260,9 +260,12 @@ class DnsttVpnService : VpnService(), Protector {
             .setSession("SharedPool DNSTT")
             .setMtu(tun.mtu)
             .addAddress(tun.ipv4Address, 30)
-            .addDnsServer(tun.dnsAddress)
             .addRoute("0.0.0.0", 0)
             .setConfigureIntent(configureIntent())
+        // HEV mapdns mode uses the synthetic virtual DNS address. Standard
+        // mode skips mapdns and hands Android real DNS servers (8.8.8.8 and
+        // 8.8.4.4 by default); their packets still travel inside the tunnel.
+        tun.dnsServers().forEach { builder.addDnsServer(it) }
 
         if (tun.ipv6LeakProtection) {
             // Capture the entire IPv6 address space inside the tunnel. HEV
