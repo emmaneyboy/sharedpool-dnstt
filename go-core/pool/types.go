@@ -80,6 +80,32 @@ type Settings struct {
 	// the conservative dnstt-compatible defaults. It is read when a clone
 	// (re)connects.
 	KCPLowLatency bool `json:"kcpLowLatency"`
+	// SendBufferBytes and RecvBufferBytes set SO_SNDBUF/SO_RCVBUF on the local
+	// loopback TCP sockets (balancer and clone-local SOCKS listeners). Larger
+	// buffers keep the SSH/KCP pipeline fed on high-latency links. Read when a
+	// clone (re)connects or the balancer is created.
+	SendBufferBytes int `json:"sendBufferBytes"`
+	RecvBufferBytes int `json:"recvBufferBytes"`
+	// MuxEnabled turns the smux v2 stream multiplexer over the dnstt tunnel on
+	// or off. When off, the SSH connection runs directly over Noise/KCP. Read
+	// when a clone (re)connects.
+	MuxEnabled bool `json:"muxEnabled"`
+	// SmuxStreamBufferKb is the per-stream smux buffer (MaxStreamBuffer) in KiB.
+	// Used only when MuxEnabled is true. Read when a clone (re)connects.
+	SmuxStreamBufferKb int `json:"smuxStreamBufferKb"`
+	// KCPWindowSize is the KCP send/receive window in segments. Larger windows
+	// allow more data in flight over high-BDP DNS tunnels. Read when a clone
+	// (re)connects.
+	KCPWindowSize int `json:"kcpWindowSize"`
+	// TCPConcurrency and UDPConcurrency cap the simultaneous clone-local TCP
+	// streams and UDP-in-TCP sessions per clone. 0 means unlimited. Read when a
+	// new stream/session is opened.
+	TCPConcurrency int `json:"tcpConcurrency"`
+	UDPConcurrency int `json:"udpConcurrency"`
+	// RejectQuic drops UDP port 443 (QUIC) traffic so apps fall back to TCP.
+	// Useful when UDP-over-TCP tunnels handle QUIC poorly. Read when a UDP
+	// session starts.
+	RejectQuic bool `json:"rejectQuic"`
 }
 
 // DefaultSettings returns production-oriented defaults.
@@ -98,9 +124,17 @@ func DefaultSettings() Settings {
 		EWMAAlpha:        0.25,
 		Hysteresis:       0.15,
 		InitialRTTMs:     180,
-		TransportWorkers: 32,
-		TCPNoDelay:       true,
-		KCPLowLatency:    false,
+		TransportWorkers:   32,
+		TCPNoDelay:         true,
+		KCPLowLatency:      false,
+		SendBufferBytes:    256 * 1024,
+		RecvBufferBytes:    256 * 1024,
+		MuxEnabled:         true,
+		SmuxStreamBufferKb: 1024,
+		KCPWindowSize:      64,
+		TCPConcurrency:     0,
+		UDPConcurrency:     0,
+		RejectQuic:         false,
 	}
 }
 
@@ -141,8 +175,20 @@ func (s Settings) Normalize() Settings {
 	if s.TransportWorkers == 0 {
 		s.TransportWorkers = d.TransportWorkers
 	}
-	// BackoffJitter and Hysteresis legitimately allow zero, so they are not
-	// defaulted here.
+	if s.SendBufferBytes == 0 {
+		s.SendBufferBytes = d.SendBufferBytes
+	}
+	if s.RecvBufferBytes == 0 {
+		s.RecvBufferBytes = d.RecvBufferBytes
+	}
+	if s.SmuxStreamBufferKb == 0 {
+		s.SmuxStreamBufferKb = d.SmuxStreamBufferKb
+	}
+	if s.KCPWindowSize == 0 {
+		s.KCPWindowSize = d.KCPWindowSize
+	}
+	// BackoffJitter, Hysteresis, TCPConcurrency and UDPConcurrency legitimately
+	// allow zero, so they are not defaulted here.
 	return s
 }
 
@@ -189,6 +235,24 @@ func (s Settings) Validate() error {
 	}
 	if s.TransportWorkers < 1 || s.TransportWorkers > 64 {
 		return fmt.Errorf("pool: transportWorkers must be in [1, 64]")
+	}
+	if s.SendBufferBytes < 4096 || s.SendBufferBytes > 8*1024*1024 {
+		return fmt.Errorf("pool: sendBufferBytes must be in [4096, 8388608]")
+	}
+	if s.RecvBufferBytes < 4096 || s.RecvBufferBytes > 8*1024*1024 {
+		return fmt.Errorf("pool: recvBufferBytes must be in [4096, 8388608]")
+	}
+	if s.SmuxStreamBufferKb < 16 || s.SmuxStreamBufferKb > 8192 {
+		return fmt.Errorf("pool: smuxStreamBufferKb must be in [16, 8192]")
+	}
+	if s.KCPWindowSize < 8 || s.KCPWindowSize > 256 {
+		return fmt.Errorf("pool: kcpWindowSize must be in [8, 256]")
+	}
+	if s.TCPConcurrency < 0 || s.TCPConcurrency > 4096 {
+		return fmt.Errorf("pool: tcpConcurrency must be in [0, 4096]")
+	}
+	if s.UDPConcurrency < 0 || s.UDPConcurrency > 4096 {
+		return fmt.Errorf("pool: udpConcurrency must be in [0, 4096]")
 	}
 	return nil
 }

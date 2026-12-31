@@ -220,6 +220,7 @@ func dialTunnel(ctx context.Context, p *pool.Pool, cfg Config, logf func(level, 
 		return nil, fmt.Errorf("domain %q leaves only %d bytes for the tunnel payload", cfg.Domain, mtu)
 	}
 
+	settings := p.Settings()
 	rt := newRouterTransport(p, cfg.Domain, logf)
 	t := &tunnel{cfg: cfg, rt: rt, mtu: mtu}
 	cleanup := func() {
@@ -252,7 +253,7 @@ func dialTunnel(ctx context.Context, p *pool.Pool, cfg Config, logf func(level, 
 	kcpConn.SetStreamMode(true)
 	// nc=1 disables the dynamic congestion window; dnstt relies on its own
 	// query-driven flow control rather than TCP-like congestion control.
-	if p.Settings().KCPLowLatency {
+	if settings.KCPLowLatency {
 		// Low-latency profile: immediate sends, 10 ms flush, fast resend (2),
 		// congestion window still disabled. Trades duplicate queries for lower
 		// latency on stable links.
@@ -260,7 +261,11 @@ func dialTunnel(ctx context.Context, p *pool.Pool, cfg Config, logf func(level, 
 	} else {
 		kcpConn.SetNoDelay(0, 0, 0, 1)
 	}
-	kcpConn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)
+	window := settings.KCPWindowSize
+	if window <= 0 {
+		window = turbotunnel.QueueSize / 2
+	}
+	kcpConn.SetWindowSize(window, window)
 	if ok := kcpConn.SetMtu(mtu); !ok {
 		cleanup()
 		return nil, fmt.Errorf("KCP rejected MTU %d", mtu)
@@ -291,16 +296,22 @@ func dialTunnel(ctx context.Context, p *pool.Pool, cfg Config, logf func(level, 
 	}
 	t.noiseConn = rw
 
-	smuxCfg := smux.DefaultConfig()
-	smuxCfg.Version = 2
-	smuxCfg.KeepAliveTimeout = smuxIdleTimeout
-	smuxCfg.MaxStreamBuffer = 1 * 1024 * 1024
-	sess, err := smux.Client(rw, smuxCfg)
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("open smux session: %w", err)
+	if settings.MuxEnabled {
+		smuxCfg := smux.DefaultConfig()
+		smuxCfg.Version = 2
+		smuxCfg.KeepAliveTimeout = smuxIdleTimeout
+		streamBuf := 1 * 1024 * 1024
+		if settings.SmuxStreamBufferKb > 0 {
+			streamBuf = settings.SmuxStreamBufferKb * 1024
+		}
+		smuxCfg.MaxStreamBuffer = streamBuf
+		sess, err := smux.Client(rw, smuxCfg)
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("open smux session: %w", err)
+		}
+		t.smuxSess = sess
 	}
-	t.smuxSess = sess
 	return t, nil
 }
 
@@ -335,9 +346,16 @@ func (t *tunnel) openSSH(ctx context.Context, cfg Config) (*ssh.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	stream, err := t.smuxSess.OpenStream()
-	if err != nil {
-		return nil, fmt.Errorf("open smux stream: %w", err)
+	var stream net.Conn
+	if t.smuxSess != nil {
+		st, err := t.smuxSess.OpenStream()
+		if err != nil {
+			return nil, fmt.Errorf("open smux stream: %w", err)
+		}
+		stream = st
+	} else {
+		// Mux disabled: run the single SSH connection directly over Noise/KCP.
+		stream = rawStreamConn{t.noiseConn}
 	}
 	type hsResult struct {
 		conn ssh.Conn
@@ -362,6 +380,17 @@ func (t *tunnel) openSSH(ctx context.Context, cfg Config) (*ssh.Client, error) {
 		return nil, fmt.Errorf("ssh handshake: %w", ctx.Err())
 	}
 }
+
+// rawStreamConn adapts the Noise stream to net.Conn when smux is disabled.
+type rawStreamConn struct {
+	io.ReadWriteCloser
+}
+
+func (rawStreamConn) LocalAddr() net.Addr                { return dnsPacketAddr("noise-local") }
+func (rawStreamConn) RemoteAddr() net.Addr               { return dnsPacketAddr("noise-remote") }
+func (rawStreamConn) SetDeadline(time.Time) error        { return nil }
+func (rawStreamConn) SetReadDeadline(time.Time) error    { return nil }
+func (rawStreamConn) SetWriteDeadline(time.Time) error   { return nil }
 
 func isClosedError(err error) bool {
 	if err == nil {

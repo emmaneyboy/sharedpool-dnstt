@@ -80,6 +80,8 @@ type Clone struct {
 	txBytes       atomic.Uint64
 	rxBytes       atomic.Uint64
 	activeStreams atomic.Int64
+	tcpStreams    atomic.Int64
+	udpStreams    atomic.Int64
 	conidSeq      atomic.Uint32
 
 	cache *resolveCache
@@ -343,7 +345,10 @@ func (c *Clone) monitor(t *tunnel, client *ssh.Client) error {
 	keepAliveTimeout := 10 * time.Second
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	smuxClosed := t.smuxSess.CloseChan()
+	var smuxClosed <-chan struct{}
+	if t.smuxSess != nil {
+		smuxClosed = t.smuxSess.CloseChan()
+	}
 	clientDone := make(chan error, 1)
 	go func() { clientDone <- client.Wait() }()
 	for {

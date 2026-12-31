@@ -101,6 +101,16 @@ func (c *Clone) acceptLoop() {
 // direct-tcpip stream to badvpn udpgw.
 func (c *Clone) serveConn(conn net.Conn) {
 	defer conn.Close()
+	settings := c.pool.Settings()
+	opts := nettune.DefaultOptions()
+	opts.NoDelay = settings.TCPNoDelay
+	if settings.SendBufferBytes > 0 {
+		opts.SendBuffer = settings.SendBufferBytes
+	}
+	if settings.RecvBufferBytes > 0 {
+		opts.RecvBuffer = settings.RecvBufferBytes
+	}
+	nettune.TuneTCP(conn, opts)
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	if err := socks5.ServerHandshake(conn); err != nil {
 		return
@@ -121,6 +131,10 @@ func (c *Clone) serveConn(conn net.Conn) {
 }
 
 func (c *Clone) handleConnect(conn net.Conn, dest socks5.Addr) {
+	if limit := c.pool.Settings().TCPConcurrency; limit > 0 && c.tcpStreams.Load() >= int64(limit) {
+		_ = socks5.WriteReplyCode(conn, socks5.RepGeneralFailure)
+		return
+	}
 	client, err := c.currentSSH()
 	if err != nil {
 		_ = socks5.WriteReplyCode(conn, socks5.RepGeneralFailure)
@@ -137,15 +151,18 @@ func (c *Clone) handleConnect(conn net.Conn, dest socks5.Addr) {
 	if err := socks5.WriteReplyCode(conn, socks5.RepSuccess); err != nil {
 		return
 	}
-	opts := nettune.DefaultOptions()
-	opts.NoDelay = c.pool.Settings().TCPNoDelay
-	nettune.TuneTCP(conn, opts)
+	c.tcpStreams.Add(1)
+	defer c.tcpStreams.Add(-1)
 	c.activeStreams.Add(1)
 	defer c.activeStreams.Add(-1)
 	relayBidirectional(conn, ch, c.addTx, c.addRx)
 }
 
 func (c *Clone) handleUDP(conn net.Conn) {
+	if limit := c.pool.Settings().UDPConcurrency; limit > 0 && c.udpStreams.Load() >= int64(limit) {
+		_ = socks5.WriteReplyCode(conn, socks5.RepGeneralFailure)
+		return
+	}
 	client, err := c.currentSSH()
 	if err != nil {
 		_ = socks5.WriteReplyCode(conn, socks5.RepGeneralFailure)
@@ -167,6 +184,8 @@ func (c *Clone) handleUDP(conn net.Conn) {
 		_ = stream.Close()
 		return
 	}
+	c.udpStreams.Add(1)
+	defer c.udpStreams.Add(-1)
 	c.bridgeUDP(conn, stream, cfg)
 }
 
@@ -180,6 +199,7 @@ func (c *Clone) handleUDP(conn net.Conn) {
 // that UDP session into it regardless of the frame address; for IP flows the
 // numeric address is exactly what lwIP expects.
 func (c *Clone) bridgeUDP(conn net.Conn, stream io.ReadWriteCloser, cfg Config) {
+	settings := c.pool.Settings()
 	var connWriteMu sync.Mutex
 	sess := udpgw.NewSession(stream, uint16(c.conidSeq.Add(1)))
 	sess.SetHandlers(
@@ -226,6 +246,10 @@ func (c *Clone) bridgeUDP(conn net.Conn, stream io.ReadWriteCloser, cfg Config) 
 		frame, ferr := socks5.ReadFrame(conn)
 		if ferr != nil {
 			return
+		}
+		if settings.RejectQuic && frame.Dest.Port == 443 {
+			// Drop QUIC so the app falls back to TCP/HTTPS.
+			continue
 		}
 		ap, rerr := c.udpDestination(cfg, frame.Dest)
 		if rerr != nil {

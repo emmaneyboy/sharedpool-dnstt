@@ -288,6 +288,12 @@ func (b *Balancer) tuneTCP(conn net.Conn) {
 	if b.cfg.TCPNoDelay != nil {
 		opts.NoDelay = *b.cfg.TCPNoDelay
 	}
+	if b.cfg.SendBufferBytes > 0 {
+		opts.SendBuffer = b.cfg.SendBufferBytes
+	}
+	if b.cfg.RecvBufferBytes > 0 {
+		opts.RecvBuffer = b.cfg.RecvBufferBytes
+	}
 	nettune.TuneTCP(conn, opts)
 }
 

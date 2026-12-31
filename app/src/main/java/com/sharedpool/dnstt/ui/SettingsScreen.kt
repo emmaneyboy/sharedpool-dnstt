@@ -353,6 +353,84 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
                     onCheckedChange = { pool = pool.copy(kcpLowLatency = it) },
                 )
                 Spacer(Modifier.height(8.dp))
+                IntField(
+                    label = "KCP window size (segments)",
+                    value = pool.kcpWindowSize,
+                    onChange = { pool = pool.copy(kcpWindowSize = it) },
+                    supporting = "8–256; default 64. Larger windows keep more data in flight on high-latency links. Reconnect to apply.",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IntField(
+                        label = "Send buffer (bytes)",
+                        value = pool.sendBufferBytes,
+                        onChange = { pool = pool.copy(sendBufferBytes = it) },
+                        supporting = "4096–8388608; default 262144",
+                        modifier = Modifier.weight(1f),
+                    )
+                    IntField(
+                        label = "Receive buffer (bytes)",
+                        value = pool.recvBufferBytes,
+                        onChange = { pool = pool.copy(recvBufferBytes = it) },
+                        supporting = "4096–8388608; default 262144",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Buffer sizes apply to the local TCP sockets between HEV, the balancer and the clone SOCKS listeners. Reconnect to apply.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                ToggleRow(
+                    title = "Enable mux (smux)",
+                    subtitle = "Multiplex SSH streams over one tunnel with smux v2. Turn off to run the SSH connection directly over Noise/KCP. Reconnect to apply.",
+                    checked = pool.muxEnabled,
+                    onCheckedChange = { pool = pool.copy(muxEnabled = it) },
+                )
+                if (pool.muxEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    IntField(
+                        label = "Mux stream buffer (KiB)",
+                        value = pool.smuxStreamBufferKb,
+                        onChange = { pool = pool.copy(smuxStreamBufferKb = it) },
+                        supporting = "16–8192; default 1024. Per-stream smux buffer. Reconnect to apply.",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IntField(
+                        label = "TCP concurrency",
+                        value = pool.tcpConcurrency,
+                        onChange = { pool = pool.copy(tcpConcurrency = it) },
+                        supporting = "0 = unlimited; per clone",
+                        modifier = Modifier.weight(1f),
+                    )
+                    IntField(
+                        label = "UDP concurrency",
+                        value = pool.udpConcurrency,
+                        onChange = { pool = pool.copy(udpConcurrency = it) },
+                        supporting = "0 = unlimited; per clone",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Limits the number of simultaneous TCP streams and UDP-in-TCP sessions each clone carries. New streams over the limit are rejected so one clone does not starve the others.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                ToggleRow(
+                    title = "Reject QUIC (UDP 443)",
+                    subtitle = "Drop UDP port 443 so apps fall back to TCP/HTTPS. Helps when UDP-over-TCP tunnels handle QUIC poorly. Read when a UDP session starts.",
+                    checked = pool.rejectQuic,
+                    onCheckedChange = { pool = pool.copy(rejectQuic = it) },
+                )
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
                         pool = PoolSettings()
@@ -816,6 +894,14 @@ private fun validatePoolSettings(p: PoolSettings): String? {
         return "Initial RTT estimate must be in 1–10000 ms."
     }
     if (p.transportWorkers !in 1..64) return "Transport workers must be in 1–64."
+    if (p.sendBufferBytes !in 4096..8_388_608) return "Send buffer must be in 4096–8388608 bytes."
+    if (p.recvBufferBytes !in 4096..8_388_608) return "Receive buffer must be in 4096–8388608 bytes."
+    if (p.muxEnabled && p.smuxStreamBufferKb !in 16..8192) {
+        return "Mux stream buffer must be in 16–8192 KiB."
+    }
+    if (p.kcpWindowSize !in 8..256) return "KCP window size must be in 8–256 segments."
+    if (p.tcpConcurrency !in 0..4096) return "TCP concurrency must be 0 (unlimited) or in 1–4096."
+    if (p.udpConcurrency !in 0..4096) return "UDP concurrency must be 0 (unlimited) or in 1–4096."
     return null
 }
 

@@ -71,6 +71,14 @@ data class PoolSettings(
     val transportWorkers: Int = 32,
     val tcpNoDelay: Boolean = true,
     val kcpLowLatency: Boolean = false,
+    val sendBufferBytes: Int = 262144,
+    val recvBufferBytes: Int = 262144,
+    val muxEnabled: Boolean = true,
+    val smuxStreamBufferKb: Int = 1024,
+    val kcpWindowSize: Int = 64,
+    val tcpConcurrency: Int = 0,
+    val udpConcurrency: Int = 0,
+    val rejectQuic: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("strategy", strategy)
@@ -89,6 +97,14 @@ data class PoolSettings(
         put("transportWorkers", transportWorkers)
         put("tcpNoDelay", tcpNoDelay)
         put("kcpLowLatency", kcpLowLatency)
+        put("sendBufferBytes", sendBufferBytes)
+        put("recvBufferBytes", recvBufferBytes)
+        put("muxEnabled", muxEnabled)
+        put("smuxStreamBufferKb", smuxStreamBufferKb)
+        put("kcpWindowSize", kcpWindowSize)
+        put("tcpConcurrency", tcpConcurrency)
+        put("udpConcurrency", udpConcurrency)
+        put("rejectQuic", rejectQuic)
     }
 
     companion object {
@@ -114,6 +130,14 @@ data class PoolSettings(
                 transportWorkers = o.int("transportWorkers", d.transportWorkers),
                 tcpNoDelay = o.bool("tcpNoDelay", d.tcpNoDelay),
                 kcpLowLatency = o.bool("kcpLowLatency", d.kcpLowLatency),
+                sendBufferBytes = o.int("sendBufferBytes", d.sendBufferBytes),
+                recvBufferBytes = o.int("recvBufferBytes", d.recvBufferBytes),
+                muxEnabled = o.bool("muxEnabled", d.muxEnabled),
+                smuxStreamBufferKb = o.int("smuxStreamBufferKb", d.smuxStreamBufferKb),
+                kcpWindowSize = o.int("kcpWindowSize", d.kcpWindowSize),
+                tcpConcurrency = o.int("tcpConcurrency", d.tcpConcurrency),
+                udpConcurrency = o.int("udpConcurrency", d.udpConcurrency),
+                rejectQuic = o.bool("rejectQuic", d.rejectQuic),
             )
         }
     }

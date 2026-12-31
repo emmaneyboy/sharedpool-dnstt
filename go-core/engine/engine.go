@@ -179,6 +179,12 @@ func (e *Engine) Start(cfg Config, protector pool.Protector) (Info, error) {
 		v := settings.TCPNoDelay
 		bcfg.TCPNoDelay = &v
 	}
+	if bcfg.SendBufferBytes == 0 {
+		bcfg.SendBufferBytes = settings.SendBufferBytes
+	}
+	if bcfg.RecvBufferBytes == 0 {
+		bcfg.RecvBufferBytes = settings.RecvBufferBytes
+	}
 	if err := bcfg.Validate(); err != nil {
 		return Info{}, err
 	}
