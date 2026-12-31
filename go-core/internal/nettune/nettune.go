@@ -39,9 +39,9 @@ func TuneTCP(c net.Conn, opt Options) {
 	if !ok {
 		return
 	}
-	if opt.NoDelay {
-		_ = tc.SetNoDelay(true)
-	}
+	// Go enables TCP_NODELAY by default on TCPConn, so disable it explicitly
+	// when the option is off.
+	_ = tc.SetNoDelay(opt.NoDelay)
 	if opt.SendBuffer > 0 {
 		_ = tc.SetWriteBuffer(opt.SendBuffer)
 	}

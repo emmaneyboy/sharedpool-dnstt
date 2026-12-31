@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand"
 	"net"
 	"sort"
 	"sync"
@@ -52,6 +53,7 @@ type Balancer struct {
 	order     []string
 	relays    map[*relay]struct{}
 	closed    bool
+	rr        uint64
 
 	wg           sync.WaitGroup
 	txBytes      atomic.Uint64
@@ -211,34 +213,82 @@ func (b *Balancer) scoreLocked(up *upstream, now time.Time) float64 {
 	return rttMs * penalty * load
 }
 
-// candidates returns up to max upstreams ordered best-first. Upstreams serving a
-// penalty cooldown are tried only after all non-cooled upstreams (and sorted by
-// remaining cooldown), so a fully cooled-down set still sees traffic.
+// candidates returns up to max upstreams ordered best-first according to the
+// configured strategy. Upstreams serving a penalty cooldown are tried only
+// after all non-cooled upstreams (and sorted by remaining cooldown), so a fully
+// cooled-down set still sees traffic.
 func (b *Balancer) candidates(max int) []*upstream {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
-	list := make([]*upstream, 0, len(b.order))
+	ready := make([]*upstream, 0, len(b.order))
+	cooled := make([]*upstream, 0, len(b.order))
 	for _, id := range b.order {
-		if up := b.upstreams[id]; up != nil {
-			list = append(list, up)
+		up := b.upstreams[id]
+		if up == nil {
+			continue
+		}
+		if up.cooldownUntil.After(now) {
+			cooled = append(cooled, up)
+		} else {
+			ready = append(ready, up)
 		}
 	}
-	sort.SliceStable(list, func(i, j int) bool {
-		ci := list[i].cooldownUntil.After(now)
-		cj := list[j].cooldownUntil.After(now)
-		if ci != cj {
-			return !ci
+	switch b.cfg.Strategy {
+	case StrategyLowestLatency:
+		sort.SliceStable(ready, func(i, j int) bool {
+			li, lj := ready[i].ewma, ready[j].ewma
+			if ready[i].samples == 0 {
+				li = defaultUpstreamRTT
+			}
+			if ready[j].samples == 0 {
+				lj = defaultUpstreamRTT
+			}
+			if li != lj {
+				return li < lj
+			}
+			return b.scoreLocked(ready[i], now) < b.scoreLocked(ready[j], now)
+		})
+	case StrategyRoundRobin:
+		if len(ready) > 1 {
+			off := int(b.rr % uint64(len(ready)))
+			b.rr++
+			rotated := make([]*upstream, 0, len(ready))
+			rotated = append(rotated, ready[off:]...)
+			rotated = append(rotated, ready[:off]...)
+			ready = rotated
 		}
-		if ci && cj {
-			return list[i].cooldownUntil.Before(list[j].cooldownUntil)
-		}
-		return b.scoreLocked(list[i], now) < b.scoreLocked(list[j], now)
+	case StrategyLeastConnections:
+		sort.SliceStable(ready, func(i, j int) bool {
+			if ready[i].active != ready[j].active {
+				return ready[i].active < ready[j].active
+			}
+			return b.scoreLocked(ready[i], now) < b.scoreLocked(ready[j], now)
+		})
+	case StrategyRandom:
+		rand.Shuffle(len(ready), func(i, j int) { ready[i], ready[j] = ready[j], ready[i] })
+	default: // StrategyAuto
+		sort.SliceStable(ready, func(i, j int) bool {
+			return b.scoreLocked(ready[i], now) < b.scoreLocked(ready[j], now)
+		})
+	}
+	sort.SliceStable(cooled, func(i, j int) bool {
+		return cooled[i].cooldownUntil.Before(cooled[j].cooldownUntil)
 	})
+	list := append(ready, cooled...)
 	if len(list) > max {
 		list = list[:max]
 	}
 	return list
+}
+
+// tuneTCP applies the configured TCP socket tuning to a balancer connection.
+func (b *Balancer) tuneTCP(conn net.Conn) {
+	opts := nettune.DefaultOptions()
+	if b.cfg.TCPNoDelay != nil {
+		opts.NoDelay = *b.cfg.TCPNoDelay
+	}
+	nettune.TuneTCP(conn, opts)
 }
 
 func (b *Balancer) recordSuccess(up *upstream, latency time.Duration) {
@@ -298,7 +348,7 @@ func (b *Balancer) recordFailure(up *upstream, reason string) {
 
 func (b *Balancer) serveConn(conn net.Conn) {
 	defer conn.Close()
-	nettune.TuneTCP(conn, nettune.DefaultOptions())
+	b.tuneTCP(conn)
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 	if err := socks5.ServerHandshake(conn); err != nil {
 		return
@@ -459,7 +509,7 @@ func (b *Balancer) tryUpstream(ctx context.Context, up *upstream, req socks5.Req
 		return
 	}
 	conn := raw
-	nettune.TuneTCP(conn, nettune.DefaultOptions())
+	b.tuneTCP(conn)
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	} else {

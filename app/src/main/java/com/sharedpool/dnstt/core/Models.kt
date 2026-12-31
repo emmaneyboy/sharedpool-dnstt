@@ -68,7 +68,9 @@ data class PoolSettings(
     val ewmaAlpha: Double = 0.25,
     val hysteresis: Double = 0.15,
     val initialRttMs: Double = 180.0,
-    val transportWorkers: Int = 24,
+    val transportWorkers: Int = 32,
+    val tcpNoDelay: Boolean = true,
+    val kcpLowLatency: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("strategy", strategy)
@@ -85,6 +87,8 @@ data class PoolSettings(
         put("hysteresis", hysteresis)
         put("initialRttMs", initialRttMs)
         put("transportWorkers", transportWorkers)
+        put("tcpNoDelay", tcpNoDelay)
+        put("kcpLowLatency", kcpLowLatency)
     }
 
     companion object {
@@ -108,6 +112,8 @@ data class PoolSettings(
                 hysteresis = o.dbl("hysteresis", d.hysteresis),
                 initialRttMs = o.dbl("initialRttMs", d.initialRttMs),
                 transportWorkers = o.int("transportWorkers", d.transportWorkers),
+                tcpNoDelay = o.bool("tcpNoDelay", d.tcpNoDelay),
+                kcpLowLatency = o.bool("kcpLowLatency", d.kcpLowLatency),
             )
         }
     }
@@ -385,7 +391,17 @@ data class CloneStatus(
 // Balancer and telemetry
 // ---------------------------------------------------------------------------
 
+fun balancerStrategyLabel(strategy: String): String = when (strategy) {
+    "auto" -> "Auto (latency score)"
+    "lowest_latency" -> "Lowest latency"
+    "round_robin" -> "Round-robin"
+    "least_connections" -> "Least connections"
+    "random" -> "Random"
+    else -> strategy
+}
+
 data class BalancerConfig(
+    val strategy: String = "auto",
     val listenAddr: String = "127.0.0.1:0",
     val hedgeDelayMs: Int = 250,
     val stallTimeoutMs: Int = 35000,
@@ -395,6 +411,7 @@ data class BalancerConfig(
     val dialTimeoutMs: Int = 8000,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
+        put("strategy", strategy)
         put("listenAddr", listenAddr.ifBlank { "127.0.0.1:0" })
         put("hedgeDelayMs", hedgeDelayMs)
         put("stallTimeoutMs", stallTimeoutMs)
@@ -405,10 +422,13 @@ data class BalancerConfig(
     }
 
     companion object {
+        val STRATEGIES = listOf("auto", "lowest_latency", "round_robin", "least_connections", "random")
+
         fun fromJson(o: JSONObject?): BalancerConfig {
             val d = BalancerConfig()
             if (o == null) return d
             return BalancerConfig(
+                strategy = o.str("strategy", d.strategy).let { if (it in STRATEGIES) it else d.strategy },
                 listenAddr = o.str("listenAddr", d.listenAddr).ifBlank { d.listenAddr },
                 hedgeDelayMs = o.int("hedgeDelayMs", d.hedgeDelayMs),
                 stallTimeoutMs = o.int("stallTimeoutMs", d.stallTimeoutMs),

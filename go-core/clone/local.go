@@ -137,7 +137,9 @@ func (c *Clone) handleConnect(conn net.Conn, dest socks5.Addr) {
 	if err := socks5.WriteReplyCode(conn, socks5.RepSuccess); err != nil {
 		return
 	}
-	nettune.TuneTCP(conn, nettune.DefaultOptions())
+	opts := nettune.DefaultOptions()
+	opts.NoDelay = c.pool.Settings().TCPNoDelay
+	nettune.TuneTCP(conn, opts)
 	c.activeStreams.Add(1)
 	defer c.activeStreams.Add(-1)
 	relayBidirectional(conn, ch, c.addTx, c.addRx)

@@ -71,6 +71,15 @@ type Settings struct {
 	// TransportWorkers is the number of DNS queries each clone keeps in flight.
 	// It is read when a clone (re)connects.
 	TransportWorkers int `json:"transportWorkers"`
+	// TCPNoDelay toggles TCP_NODELAY and socket tuning on the local loopback
+	// TCP sockets used by the balancer and the clone-local SOCKS5 listeners.
+	// It is read when a clone (re)connects or the balancer is created.
+	TCPNoDelay bool `json:"tcpNoDelay"`
+	// KCPLowLatency selects the aggressive KCP timing profile (nodelay=1,
+	// 10 ms flush interval, resend=2, congestion window still off) instead of
+	// the conservative dnstt-compatible defaults. It is read when a clone
+	// (re)connects.
+	KCPLowLatency bool `json:"kcpLowLatency"`
 }
 
 // DefaultSettings returns production-oriented defaults.
@@ -90,6 +99,8 @@ func DefaultSettings() Settings {
 		Hysteresis:       0.15,
 		InitialRTTMs:     180,
 		TransportWorkers: 32,
+		TCPNoDelay:       true,
+		KCPLowLatency:    false,
 	}
 }
 

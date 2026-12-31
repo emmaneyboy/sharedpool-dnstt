@@ -11,8 +11,30 @@ import (
 	"strings"
 )
 
+// Strategy selects how upstream clones are ordered for new requests.
+const (
+	// StrategyAuto orders clones by a score of EWMA handshake latency, health
+	// and active relay count.
+	StrategyAuto = "auto"
+	// StrategyLowestLatency starts from the clone with the lowest EWMA
+	// handshake latency.
+	StrategyLowestLatency = "lowest_latency"
+	// StrategyRoundRobin rotates the starting clone for each new request.
+	StrategyRoundRobin = "round_robin"
+	// StrategyLeastConnections starts from the clone with the fewest active
+	// relays.
+	StrategyLeastConnections = "least_connections"
+	// StrategyRandom picks a random starting clone for each new request.
+	StrategyRandom = "random"
+)
+
 // Config controls the local balancer and its failover heuristics.
 type Config struct {
+	// Strategy is the upstream selection method (default "auto"). Every method
+	// keeps health cooldowns and hedged failover.
+	Strategy string `json:"strategy,omitempty"`
+	// TCPNoDelay toggles TCP_NODELAY on the balancer's TCP sockets. nil = true.
+	TCPNoDelay *bool `json:"tcpNoDelay,omitempty"`
 	// ListenAddr must be loopback (127.0.0.1 / localhost). Port 0 picks a free port.
 	ListenAddr string `json:"listenAddr,omitempty"`
 	// HedgeDelayMs is how long the balancer waits for the primary upstream's
@@ -33,7 +55,10 @@ type Config struct {
 
 // DefaultConfig returns production defaults.
 func DefaultConfig() Config {
+	noDelay := true
 	return Config{
+		Strategy:       StrategyAuto,
+		TCPNoDelay:     &noDelay,
 		ListenAddr:     "127.0.0.1:0",
 		HedgeDelayMs:   250,
 		StallTimeoutMs: 35000,
@@ -48,6 +73,9 @@ func DefaultConfig() Config {
 // StallTimeoutMs is preserved to disable stall detection.
 func (c Config) Normalize() Config {
 	d := DefaultConfig()
+	if strings.TrimSpace(c.Strategy) == "" {
+		c.Strategy = d.Strategy
+	}
 	if strings.TrimSpace(c.ListenAddr) == "" {
 		c.ListenAddr = d.ListenAddr
 	}
@@ -74,6 +102,11 @@ func (c Config) Normalize() Config {
 
 // Validate checks the configuration and enforces loopback-only listening.
 func (c Config) Validate() error {
+	switch c.Strategy {
+	case StrategyAuto, StrategyLowestLatency, StrategyRoundRobin, StrategyLeastConnections, StrategyRandom:
+	default:
+		return fmt.Errorf("balancer: unsupported strategy %q", c.Strategy)
+	}
 	host, portStr, err := net.SplitHostPort(c.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("balancer: listenAddr must be host:port: %w", err)

@@ -49,6 +49,7 @@ import com.sharedpool.dnstt.core.CoreActions
 import com.sharedpool.dnstt.core.EngineBridge
 import com.sharedpool.dnstt.core.PoolSettings
 import com.sharedpool.dnstt.core.UdpgwNative
+import com.sharedpool.dnstt.core.balancerStrategyLabel
 import com.sharedpool.dnstt.core.messageOr
 import com.sharedpool.dnstt.core.strategyLabel
 import com.sharedpool.dnstt.data.ProfileStore
@@ -337,6 +338,20 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
                     supporting = "1–64 DNS queries in flight. Lower it if resolvers time out. Reconnect to apply.",
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(10.dp))
+                ToggleRow(
+                    title = "TCP_NODELAY",
+                    subtitle = "Turn off Nagle's algorithm on the local TCP sockets between HEV, the balancer and the clone SOCKS listeners. Keep on for lowest latency. Reconnect to apply.",
+                    checked = pool.tcpNoDelay,
+                    onCheckedChange = { pool = pool.copy(tcpNoDelay = it) },
+                )
+                Spacer(Modifier.height(4.dp))
+                ToggleRow(
+                    title = "KCP low-latency mode",
+                    subtitle = "Use aggressive KCP resend timing (nodelay, 10 ms flush, resend 2, congestion window off) instead of the conservative dnstt defaults. Lower latency on stable links; may send more duplicate DNS queries on jittery links. Reconnect to apply.",
+                    checked = pool.kcpLowLatency,
+                    onCheckedChange = { pool = pool.copy(kcpLowLatency = it) },
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
@@ -357,6 +372,26 @@ fun SettingsScreen(store: ProfileStore, onMessage: (String) -> Unit) {
                 Text(
                     text = "Aggregates all connected clones behind a loopback SOCKS5 listener for hev-socks5-tunnel. Changes apply on the next connection.",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Selector(
+                    label = "Balancer strategy",
+                    selectedText = balancerStrategyLabel(balancer.strategy),
+                    options = BalancerConfig.STRATEGIES.map { it to balancerStrategyLabel(it) },
+                    onSelect = { balancer = balancer.copy(strategy = it) },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = when (balancer.strategy) {
+                        "auto" -> "Orders clones by a score of handshake latency, health and active relays."
+                        "lowest_latency" -> "Starts with the clone that has the lowest EWMA handshake latency."
+                        "round_robin" -> "Rotates the starting clone for each new request in registration order."
+                        "least_connections" -> "Starts with the clone that has the fewest active relays."
+                        "random" -> "Picks a random starting clone for each new request."
+                        else -> ""
+                    } + " Health cooldowns and hedged failover still apply to every method.",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -785,6 +820,7 @@ private fun validatePoolSettings(p: PoolSettings): String? {
 }
 
 private fun validateBalancerSettings(b: BalancerConfig): String? {
+    if (b.strategy !in BalancerConfig.STRATEGIES) return "Choose a valid balancer strategy."
     val addr = b.listenAddr.trim()
     val idx = addr.lastIndexOf(':')
     if (idx <= 0 || idx == addr.length - 1) return "Balancer listen address must be host:port (for example 127.0.0.1:0)."

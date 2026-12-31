@@ -79,7 +79,8 @@ func newRouterTransport(p *pool.Pool, zone string, logf func(level, format strin
 		logf = func(string, string, ...interface{}) {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	workers := p.Settings().TransportWorkers
+	settings := p.Settings()
+	workers := settings.TransportWorkers
 	t := &routerTransport{
 		pool:      p,
 		zone:      zone,
@@ -251,7 +252,14 @@ func dialTunnel(ctx context.Context, p *pool.Pool, cfg Config, logf func(level, 
 	kcpConn.SetStreamMode(true)
 	// nc=1 disables the dynamic congestion window; dnstt relies on its own
 	// query-driven flow control rather than TCP-like congestion control.
-	kcpConn.SetNoDelay(0, 0, 0, 1)
+	if p.Settings().KCPLowLatency {
+		// Low-latency profile: immediate sends, 10 ms flush, fast resend (2),
+		// congestion window still disabled. Trades duplicate queries for lower
+		// latency on stable links.
+		kcpConn.SetNoDelay(1, 10, 2, 1)
+	} else {
+		kcpConn.SetNoDelay(0, 0, 0, 1)
+	}
 	kcpConn.SetWindowSize(turbotunnel.QueueSize/2, turbotunnel.QueueSize/2)
 	if ok := kcpConn.SetMtu(mtu); !ok {
 		cleanup()

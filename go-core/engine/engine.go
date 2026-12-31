@@ -173,6 +173,12 @@ func (e *Engine) Start(cfg Config, protector pool.Protector) (Info, error) {
 		cloneCfgs = append(cloneCfgs, cc)
 	}
 	bcfg := cfg.Balancer.Normalize()
+	if bcfg.TCPNoDelay == nil {
+		// The profile-wide TCP_NODELAY choice lives in pool settings; the
+		// balancer follows it unless its own config sets it explicitly.
+		v := settings.TCPNoDelay
+		bcfg.TCPNoDelay = &v
+	}
 	if err := bcfg.Validate(); err != nil {
 		return Info{}, err
 	}
